@@ -18,10 +18,16 @@ public:
         Wire.begin(RTC_SDA_PIN, RTC_SCL_PIN);
         
         // I2C Scan for diagnosis
+        Serial.println("Scanning I2C bus...");
         int nDevices = 0;
         for(byte address = 1; address < 127; address++ ) {
             Wire.beginTransmission(address);
-            if (Wire.endTransmission() == 0) nDevices++;
+            if (Wire.endTransmission() == 0) {
+                Serial.print("I2C device found at address 0x");
+                if (address < 16) Serial.print("0");
+                Serial.println(address, HEX);
+                nDevices++;
+            }
         }
         
         if (nDevices == 0) {
@@ -78,7 +84,18 @@ public:
             lastValidMillis = millis();
             Logger::log(LOG_INFO, "RTC", "Time Adjusted");
         } else {
-            // Try to revive
+            // Try to revive and Scan
+            Serial.println("[RTC] Attempting to revive... Scanning bus:");
+            int found = 0;
+            for(byte address = 1; address < 127; address++ ) {
+                Wire.beginTransmission(address);
+                if (Wire.endTransmission() == 0) {
+                    Serial.print(" -> Found device at 0x"); Serial.println(address, HEX);
+                    found++;
+                }
+            }
+            if(found == 0) Serial.println(" -> NO DEVICES FOUND ON I2C BUS!");
+
             if (rtc.begin()) {
                 isOperational = true;
                 rtc.adjust(dt);
@@ -87,7 +104,7 @@ public:
                 // Just update soft time
                 lastValidTime = dt;
                 lastValidMillis = millis();
-                Logger::log(LOG_WARN, "RTC", "Adjusted Soft-Time (RTC Dead)");
+                Logger::log(LOG_WARN, "RTC", "Adjusted Soft-Time (RTC Hardware not responding)");
             }
         }
     }

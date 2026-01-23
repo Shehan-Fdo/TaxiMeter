@@ -2,6 +2,12 @@
 #include "WebServerManager.h"
 #include "Logger.h"
 
+// Define static members for Logger/LogRedirector
+String LogRedirector::logBuffer[MAX_LOG_LINES];
+int LogRedirector::logIndex = 0;
+int LogRedirector::logCount = 0;
+LogRedirector AppLog(Serial);
+
 void setup() {
     Serial.begin(115200);
     

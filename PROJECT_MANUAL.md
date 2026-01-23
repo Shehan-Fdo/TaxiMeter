@@ -1,25 +1,23 @@
 # ESP32 Taxi Meter - Project Manual
 
 ## 1. Project Overview
-This project is a fully functional Taxi Meter system built on the **ESP32** microcontroller. It integrates GPS for distance tracking, an RTC for accurate timekeeping, and multiple displays to show Fare, Distance, Speed, Time, and Date. It also includes a Wi-Fi-based configuration page to adjust fare rates.
+This project is a high-precision, robust Taxi Meter system built on the **ESP32** microcontroller. It integrates GPS for real-time tracking, an RTC for accurate timekeeping, and multiple displays. It features a hardened software architecture with noise filtering, error recovery, and a real-time responsive web dashboard.
 
 ---
 
 ## 2. Hardware Architecture
 
 ### **Core Components**
-- **ESP32 Dev Module**: The brain of the system.
-- **NEO-6M GPS**: Provides location, speed, and acts as a time source for the RTC.
-- **DS1307 RTC**: Keeps track of time and date even when power is lost.
-- **MAX7219 Dot Matrix/Segment Display**: 8-Digit display used for the main **Fare** and **Trip Distance**.
+- **ESP32 Dev Module**: Dual-core processor handling logic and web communication.
+- **NEO-6M GPS**: High-precision location and velocity data provider.
+- **DS1307 RTC**: Battery-backed real-time clock synced via GPS.
+- **MAX7219 Segment Display**: 8-Digit display for **Fare** and **Trip Distance**.
 - **TM1637 Displays (x2)**:
-  - **Display #1**: Shows Time / Date.
-  - **Display #2**: Shows Speed.
-- **Buttons (x5)**: Input controls for the system.
+  - **Display #1**: Shows **Time** (HH:MM) and **Date** (MMDD).
+  - **Display #2**: Shows **Speed** (km/h).
+- **Buttons (x5)**: Tactile input for manual meter control.
 
 ### **Pin Assignments**
-All pins are defined in `Config.h`.
-
 | Component | Pin (GPIO) | Function |
 |-----------|------------|----------|
 | **I2C Bus** | 21 (SDA), 22 (SCL) | Connects to DS1307 RTC |
@@ -31,71 +29,59 @@ All pins are defined in `Config.h`.
 
 ---
 
-## 3. Software Architecture
-The code is modularized to keep logic separate and maintainable.
+## 3. Advanced Features & Logic
 
-### **File Structure**
-- `MyProject.ino`: The main setup and loop. It initializes all managers and keeps them updated.
-- `Config.h`: Central configuration file. Stores pin definitions, Wi-Fi credentials, and fare constants.
-- `TaxiMeter.h`: **The Core Logic**. Handles the state machine (Idle, Hired, Paused), calculates fares, and orchestrates what shows on the displays.
-- `RTCManager.h`: Wrapper for the DS1307 RTC. Handles time syncing.
-- `GPSManager.h`: Wrapper for the GPS module. Parses NMEA data into usable location/speed/time.
-- `DisplayMAX7219.h`: **Custom SPI Driver**. Controls the 8-digit display. Custom-written to avoid library conflicts on ESP32.
-- `DisplayTM1637.h`: Wrapper for the two 4-digit displays. Handles formatting (colons for time, dots for date).
-- `ButtonHandler.h`: Simple class to check if buttons are pressed.
-- `WebServerManager.h`: Creates a SoftAP Wi-Fi network to allow fare configuration via a phone/laptop.
-
----
-
-## 4. Features & Functionality
-
-### **A. Operating Modes**
-The meter has 4 states (handled in `TaxiMeter.h`):
-1. **IDLE**: The taxi is free. Displays show 0. Time is displayed.
-2. **HIRED**: Trip started. Fare is calculated based on distance.
-3. **PAUSED**: Trip paused (e.g., waiting). Distance recording stops.
-4. **PAYMENT**: Trip ended. Final fare is displayed for 5 seconds before resetting.
+### **A. Refined Distance Calculation**
+Unlike simple coordinate difference methods, this meter uses **Speed-Based Integration**:
+- **Source**: Directly extracts velocity from GPS VTG/RMC messages.
+- **Threshold**: Ignores speeds below **3.0 km/h** to prevent "GPS creep" (drifting while stopped).
+- **Filtering**: Uses a **5-sample moving average filter** to smooth out jitter.
 
 ### **B. Fare Calculation**
-Logic in `TaxiMeter::calculateFare()`:
-- **First 1 KM**: Fixed Base Fare (Configurable, Default 100).
-- **After 1 KM**: Rate per KM (Configurable, Default 100/km).
-- Distance is calculated using the Haversine formula between GPS points.
+- **1st KM**: Fixed rate (Default: 100).
+- **Additional KM**: Per KM rate (Default: 100).
+- **Configurable**: Both rates can be updated instantly via the web interface.
 
-### **C. Display Logic**
-- **MAX7219 (8-Digit)**:
-  - While HIRED/PAUSED: Toggles every **10 seconds** between **Current Fare** and **Total Distance** (km).
-  - Uses a smooth **Fade Out / Fade In** effect during the transition.
-- **TM1637 #1**:
-  - Shows **Current Time** (HH:MM) with a blinking colon.
-  - Can be toggled to show **Date** (DD.MM) via Button 3.
-- **TM1637 #2**:
-  - Continuously shows the current **Speed** in km/h from GPS.
+### **C. Real-Time Web Dashboard**
+The system acts as a SoftAP Wi-Fi node providing a live dashboard at **192.168.4.1**:
+- **No Refreshes**: Uses AJAX (JSON) to update data every second.
+- **Live Monitoring**: View Latitude, Longitude, Speed, Satellite count, and Time.
+- **Virtual Buttons**: Full remote control of all physical button functions.
+- **Timezone & Format**: Choose and apply timezones; toggle between **12/24 Hour** formats.
+- **Persistence**: All settings (fares, timezone, format) are saved to **NVS (Non-Volatile Storage)** and persist after reboot.
 
-### **D. Time Sync**
-The system automatically synchronizes the RTC Time with GPS Time once every minute (logic in `TaxiMeter::handleGPSandRTC`), ensuring the clock is always accurate as long as there is satellite reception.
+### **D. Waiting Time Mode**
+The meter handles stationary periods during a trip:
+- **Auto-Detect**: Triggers when speed is 0 km/h for more than 3 seconds.
+- **Visual Feedback**: The speed display (TM1637 #2) switches to show `MM:SS` waiting time.
+- **Pricing**: Default LKR 5.00/min (pro-rated). Charges are added to the total fare in real-time.
+- **Resume**: Automatically returns to speed display and distance-fare when moving > 3 km/h.
 
-### **E. Wi-Fi Configuration**
-- **Network Name**: `TaxiMeter_Setup`
-- **Password**: `12345678`
-- **Address**: `192.168.4.1`
-- **Usage**: Connect with a phone, open the browser, and you can update the "1st KM Fare" and "Next KM Rate" instantly.
+### **D. System Hardening**
+- **Soft RTC Fallback**: If the hardware RTC fails, the system automatically switches to a high-precision software timer.
+- **Error Logging**: Detailed structured logs via Serial Monitor (INFO, WARN, ERROR).
+- **GPS Recovery**: Automatically detects signal loss and pauses fare calculation to prevent errors.
 
 ---
 
-## 5. User Guide (Buttons)
+## 4. User Guide
 
+### **Operating Modes**
+1. **IDLE**: Displays show 0. Time is displayed on TM1637.
+2. **HIRED**: Fare calculates based on integrated speed.
+3. **PAUSED**: Trip frozen (waiting). Distance counting stops.
+4. **PAYMENT**: Final fare flashing for 5s before resetting.
+
+### **Controls (Physical & Virtual)**
 | Button | Function | Description |
 |--------|----------|-------------|
-| **Button 1** | Start / Stop | **Idle -> Hired**: Starts the meter.<br>**Hired -> Low Payment**: Stops the trip. |
-| **Button 2** | Pause | Toggle between **Hired** and **Paused**. Pausing stops distance counting. |
-| **Button 3** | Time / Date | Toggle Display #1 between **Time** (HH:MM) and **Date** (DD.MM). |
-| **Button 4** | (Unused) | Available for future features. |
-| **Button 5** | (Unused) | Available for future features. |
+| **1** | Start / Stop | Toggles between IDLE and HIRED/PAYMENT. |
+| **2** | Pause | Pauses/Resumes distance calculation during a trip. |
+| **3** | Time / Date | Toggles Display #1 between **Time** (HH:MM) and **Date** (MMDD). |
 
 ---
 
-## 6. How to Run
-1. **Libraries**: Install `RTClib`, `TinyGPS++`, and `TM1637Display` in Arduino IDE.
-2. **Hardware**: wiring according to the table above.
-3. **Upload**: Select ESP32 Dev Module and upload `MyProject.ino`.
+## 5. Setup & Running
+1. **Libraries**: Install `RTClib`, `TinyGPS++`, and `TM1637Display`.
+2. **Wi-Fi**: Connect to `TaxiMeter_Setup` (Password: `12345678`).
+3. **Monitor**: Open Serial Monitor at **115200 baud** for live debug info.
