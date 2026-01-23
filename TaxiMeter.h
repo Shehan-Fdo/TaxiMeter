@@ -2,6 +2,7 @@
 #define TAXI_METER_H
 
 #include "Config.h"
+#include "ConfigManager.h"
 #include "RTCManager.h"
 #include "GPSManager.h"
 #include "DisplayMAX7219.h"
@@ -66,7 +67,7 @@ public:
                 break;
                 
             case STATE_PAYMENT:
-                DisplayMAX7219::showNumber((long)currentFare);
+                DisplayMAX7219::showFareCents(currentFare);
                 break;
         }
 
@@ -77,10 +78,15 @@ private:
     static MeterState currentState;
     static TimeDisplayMode timeMode;
     
-    static double currentFare;
+    static int32_t currentFare;   // Fare in cents (e.g., 10050 = 100.50)
     static double totalDistance;
     static double lastLat;
     static double lastLon;
+    
+    // Waiting time tracking
+    static unsigned long waitingStartTime;  // When speed first went to 0
+    static unsigned long totalWaitingSeconds; // Accumulated waiting time
+    static bool isWaiting;                   // Currently in waiting mode
     
     static unsigned long displayToggleTimer;
     static bool showFareOnMAX;
@@ -160,18 +166,26 @@ private:
         }
 
         // Speed only valid if GPS fixed
-        int speed = 0;
-        if (GPSManager::hasFix()) {
-            speed = (int)GPSManager::gps.speed.kmph();
+        // Display #2: Show Waiting Time if waiting, else Speed
+        if (isWaiting) {
+            DisplayTM1637::showWaitingTime(totalWaitingSeconds);
+        } else {
+            int speed = 0;
+            if (GPSManager::hasFix()) {
+                speed = (int)GPSManager::gps.speed.kmph();
+            }
+            DisplayTM1637::showNumber2(speed);
         }
-        DisplayTM1637::showNumber2(speed);
     }
 
     static void startTrip() {
         Logger::log(LOG_INFO, "Trip", "Started");
         currentState = STATE_HIRED;
-        currentFare = initialFare; 
+        currentFare = initialFareCents; 
         totalDistance = 0.0;
+        totalWaitingSeconds = 0;
+        isWaiting = false;
+        waitingStartTime = 0;
         displayToggleTimer = millis();
         showFareOnMAX = true;
         
@@ -198,41 +212,76 @@ private:
     static void calculateFare() {
         // Guard: Need Fix
         if (!GPSManager::hasFix()) {
-            // Option: Blink error or just don't increment?
-            // For now, doing nothing.
             return;
         }
 
         double currentLat = GPSManager::gps.location.lat();
         double currentLon = GPSManager::gps.location.lng();
+        int currentSpeed = (int)GPSManager::gps.speed.kmph();
+        
+        // Waiting Time Logic (trigger at <5 km/h due to GPS inaccuracy)
+        if (currentSpeed < 5) {
+            if (!isWaiting && waitingStartTime == 0) {
+                // First time speed hit threshold, start the timer
+                waitingStartTime = millis();
+            } else if (!isWaiting && waitingStartTime != 0) {
+                // Check if we've been below threshold for > 3 seconds
+                if ((millis() - waitingStartTime) > 3000) {
+                    isWaiting = true;
+                    Logger::log(LOG_INFO, "Waiting", "Started");
+                }
+            }
+            
+            if (isWaiting) {
+                // Accumulate waiting time
+                totalWaitingSeconds = (millis() - waitingStartTime) / 1000;
+            }
+        } else {
+            // Speed >= 5, exit waiting mode
+            if (isWaiting) {
+                isWaiting = false;
+                Logger::log(LOG_INFO, "Waiting", "Ended. Total: " + String(totalWaitingSeconds) + "s");
+            }
+            waitingStartTime = 0;
+        }
+        
+        // Calculate waiting fare (cents per minute, pro-rated)
+        int32_t waitingFare = 0;
+        if (totalWaitingSeconds > 0) {
+            waitingFare = (totalWaitingSeconds * waitingRateCents) / 60;
+        }
+        
+        // Distance Fare Calculation
+        int32_t distanceFare = initialFareCents;
         
         // Guard: Invalid zeroes
-        if (currentLat == 0.0 && currentLon == 0.0) return;
+        if (currentLat == 0.0 && currentLon == 0.0) {
+            currentFare = distanceFare + waitingFare;
+            return;
+        }
         
-        if (lastLat != 0.0 && lastLon != 0.0) {
+        if (lastLat != 0.0 && lastLon != 0.0 && currentSpeed >= 5) {
             double dist = GPSManager::gps.distanceBetween(lastLat, lastLon, currentLat, currentLon);
             
-            // Filter noise: jumps > 100m in one cycle (approx 50ms) are impossible unless supersonic
-            // Also ignore tiny jitter < 5m
+            // Filter noise
             if (dist > 5.0 && dist < 100.0) { 
                 totalDistance += (dist / 1000.0);
                 lastLat = currentLat;
                 lastLon = currentLon;
                 
                 if (totalDistance <= 1.0) {
-                    currentFare = initialFare;
+                    distanceFare = initialFareCents;
                 } else {
-                    currentFare = initialFare + ((totalDistance - 1.0) * additionalFare);
+                    distanceFare = initialFareCents + (int32_t)((totalDistance - 1.0) * additionalFareCents);
                 }
-            } else {
-                // If jump is too large, reset anchor to current? No, that counts huge jump. 
-                // Just ignore it, likely glitch.
-                // But update 'last' if we trust it? No, keep anchor.
             }
         } else {
-                lastLat = currentLat;
-                lastLon = currentLon;
+            lastLat = currentLat;
+            lastLon = currentLon;
         }
+        
+        // Total fare = distance + waiting
+        currentFare = distanceFare + waitingFare;
     }
 
     static void handleDisplayToggle() {
@@ -252,7 +301,7 @@ private:
         DisplayMAX7219::clear();
         delay(100); 
         
-        if (!showFareOnMAX) DisplayMAX7219::showNumber((long)currentFare);
+        if (!showFareOnMAX) DisplayMAX7219::showFareCents(currentFare);
         else DisplayMAX7219::showDistance(totalDistance);
         
         for (int i = 0; i <= 8; i++) {
@@ -262,7 +311,7 @@ private:
     }
 
     static void updateMAXDisplay() {
-        if (showFareOnMAX) DisplayMAX7219::showNumber((long)currentFare);
+        if (showFareOnMAX) DisplayMAX7219::showFareCents(currentFare);
         else DisplayMAX7219::showDistance(totalDistance);
     }
 };
@@ -270,10 +319,13 @@ private:
 // Static member definitions
 MeterState TaxiMeter::currentState = STATE_IDLE;
 TimeDisplayMode TaxiMeter::timeMode = SHOW_TIME;
-double TaxiMeter::currentFare = 0.0;
+int32_t TaxiMeter::currentFare = 0;
 double TaxiMeter::totalDistance = 0.0;
 double TaxiMeter::lastLat = 0.0;
 double TaxiMeter::lastLon = 0.0;
+unsigned long TaxiMeter::waitingStartTime = 0;
+unsigned long TaxiMeter::totalWaitingSeconds = 0;
+bool TaxiMeter::isWaiting = false;
 unsigned long TaxiMeter::displayToggleTimer = 0;
 bool TaxiMeter::showFareOnMAX = true;
 unsigned long TaxiMeter::lastTimeUpdate = 0;

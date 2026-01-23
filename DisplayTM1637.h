@@ -42,6 +42,15 @@ public:
         uint8_t dots = 0x00; // No dots/colon
         display1.showNumberDecEx(displayValue, dots, true);
     }
+    
+    // Show Waiting Time: MM:SS on display2
+    static void showWaitingTime(unsigned long seconds) {
+        int minutes = seconds / 60;
+        int secs = seconds % 60;
+        int displayValue = (minutes * 100) + secs;
+        uint8_t dots = 0x40; // Colon
+        display2.showNumberDecEx(displayValue, dots, true);
+    }
 };
 
 // Define static members with pin configuration

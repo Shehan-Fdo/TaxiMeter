@@ -4,16 +4,10 @@
 #include <WiFi.h>
 #include <WebServer.h>
 #include "Config.h"
+#include "ConfigManager.h"
 #include "Logger.h"
 #include "GPSManager.h"
 #include "RTCManager.h"
-
-// Define global fare variables here
-float initialFare = 100.0;
-float additionalFare = 100.0;
-
-// Timezone offset in minutes from UTC. Default: LK (Sri Lanka) = UTC+5:30 = 330 minutes
-int timezoneOffsetMinutes = 330;
 
 // Virtual Button Flags (set by web, consumed by TaxiMeter)
 volatile bool virtualButton[5] = {false, false, false, false, false};
@@ -30,7 +24,8 @@ public:
         
         server.on("/", handleRoot);
         server.on("/data", handleData);
-        server.on("/update", handleUpdate);
+        server.on("/config", handleConfig);
+        server.on("/update", HTTP_POST, handleUpdate);
         server.on("/btn", handleButton);
         server.onNotFound([]() {
             server.send(404, "text/plain", "404: Not Found");
@@ -57,74 +52,105 @@ private:
     static WebServer server;
 
     static void handleRoot() {
-        String html = "<!DOCTYPE html><html><head><meta name='viewport' content='width=device-width, initial-scale=1'>";
-        html += "<style>";
-        html += "body{font-family:sans-serif;padding:20px;max-width:400px;margin:auto;background:#1a1a2e;color:#eee}";
-        html += "h2{color:#0f9b0f;border-bottom:1px solid #333;padding-bottom:5px}";
-        html += "input,select{width:100%;padding:10px;margin:10px 0;box-sizing:border-box;border-radius:5px;border:none;background:#16213e;color:#eee}";
-        html += ".btn{width:100%;padding:15px;margin:5px 0;border:none;border-radius:8px;font-size:16px;cursor:pointer;text-decoration:none;display:block;text-align:center}";
-        html += ".btn-primary{background:#007bff;color:white}";
-        html += ".btn-action{background:#16213e;color:#00d9ff;border:1px solid #00d9ff}";
-        html += ".btn-row{display:flex;gap:5px}";
-        html += ".btn-row .btn{flex:1}";
-        html += ".status-card{background:#16213e;padding:15px;border-radius:10px;margin-bottom:20px;border-left:4px solid #0f9b0f}";
-        html += "p{margin:5px 0;font-size:14px;color:#bbb} span{color:#eee;font-weight:bold;float:right}";
-        html += "</style></head><body>";
-        
-        // Live Status Section
-        html += "<h2>System Status</h2>";
-        html += "<div class='status-card'>";
-        html += "<p>Local Time: <span id='time'>-</span></p>";
-        html += "<p>Date: <span id='date'>-</span></p>";
-        html += "<p>Satellites: <span id='sats'>-</span></p>";
-        html += "<p>Latitude: <span id='lat'>-</span></p>";
-        html += "<p>Longitude: <span id='lon'>-</span></p>";
-        html += "<p>Speed: <span id='speed'>-</span></p>";
-        html += "</div>";
+        // Minimal, responsive embedded HTML
+        String html = R"rawliteral(
+<!DOCTYPE html>
+<html>
+<head>
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Taxi Meter</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { font-family: Arial, sans-serif; padding: 15px; max-width: 500px; margin: auto; background: #f5f5f5; }
+        h3 { margin: 20px 0 10px; font-size: 16px; color: #333; border-bottom: 2px solid #333; padding-bottom: 5px; }
+        .card { background: white; padding: 12px; margin-bottom: 15px; border-radius: 4px; box-shadow: 0 1px 3px rgba(0,0,0,0.1); }
+        .row { display: flex; justify-content: space-between; padding: 8px 0; border-bottom: 1px solid #eee; }
+        .row:last-child { border-bottom: none; }
+        .label { color: #666; font-size: 14px; }
+        .value { font-weight: bold; font-size: 14px; }
+        input, select { width: 100%; padding: 10px; margin: 6px 0; border: 1px solid #ddd; border-radius: 4px; font-size: 14px; }
+        label { display: block; margin-top: 10px; color: #666; font-size: 13px; }
+        .btn { width: 100%; padding: 12px; margin: 5px 0; border: none; border-radius: 4px; font-size: 14px; cursor: pointer; font-weight: bold; }
+        .btn-primary { background: #007bff; color: white; }
+        .btn-primary:active { background: #0056b3; }
+        .btn-action { background: #f8f9fa; border: 1px solid #ddd; color: #333; }
+        .btn-action:active { background: #e9ecef; }
+        .btn-row { display: flex; gap: 8px; }
+        .btn-row .btn { flex: 1; }
+    </style>
+</head>
+<body>
+    <h3>System Status</h3>
+    <div class="card">
+        <div class="row"><span class="label">Time</span><span class="value" id="time">--:--:--</span></div>
+        <div class="row"><span class="label">Date</span><span class="value" id="date">----/--/--</span></div>
+        <div class="row"><span class="label">Satellites</span><span class="value" id="sats">-</span></div>
+        <div class="row"><span class="label">Latitude</span><span class="value" id="lat">-</span></div>
+        <div class="row"><span class="label">Longitude</span><span class="value" id="lon">-</span></div>
+        <div class="row"><span class="label">Speed</span><span class="value" id="speed">- km/h</span></div>
+    </div>
 
-        // Configuration Section
-        html += "<h2>Taxi Configuration</h2>";
-        html += "<form action='/update' method='POST'>";
-        html += "1st KM Fare: <input type='number' name='init' step='0.1' min='0' value='" + String(initialFare) + "'>";
-        html += "Next KM Rate: <input type='number' name='add' step='0.1' min='0' value='" + String(additionalFare) + "'>";
-        
-        html += "Timezone: <select name='tz'>";
-        html += "<option value='330'" + String(timezoneOffsetMinutes == 330 ? " selected" : "") + ">LK (UTC+5:30)</option>";
-        html += "<option value='0'" + String(timezoneOffsetMinutes == 0 ? " selected" : "") + ">UTC</option>";
-        html += "<option value='60'" + String(timezoneOffsetMinutes == 60 ? " selected" : "") + ">UK (UTC+1)</option>";
-        html += "<option value='-300'" + String(timezoneOffsetMinutes == -300 ? " selected" : "") + ">EST (UTC-5)</option>";
-        html += "<option value='-480'" + String(timezoneOffsetMinutes == -480 ? " selected" : "") + ">PST (UTC-8)</option>";
-        html += "<option value='540'" + String(timezoneOffsetMinutes == 540 ? " selected" : "") + ">JST (UTC+9)</option>";
-        html += "<option value='345'" + String(timezoneOffsetMinutes == 345 ? " selected" : "") + ">NPT (UTC+5:45)</option>";
-        html += "<option value='480'" + String(timezoneOffsetMinutes == 480 ? " selected" : "") + ">SGT (UTC+8)</option>";
-        html += "</select>";
-        
-        html += "<button class='btn btn-primary' type='submit'>Save Settings</button>";
-        html += "</form>";
-        
-        // Virtual Controls Section
-        html += "<h2>Virtual Controls</h2>";
-        html += "<div class='btn-row'><a onclick='sendBtn(1)' class='btn btn-action'>1: Start/Stop</a><a onclick='sendBtn(2)' class='btn btn-action'>2: Pause</a></div>";
-        html += "<div class='btn-row'><a onclick='sendBtn(3)' class='btn btn-action'>3: Time/Date</a><a onclick='sendBtn(4)' class='btn btn-action'>4: Unused</a></div>";
-        html += "<a onclick='sendBtn(5)' class='btn btn-action'>5: Unused</a>";
-        
-        // AJAX Script
-        html += "<script>";
-        html += "function updateData(){";
-        html += " fetch('/data').then(r=>r.json()).then(d=>{";
-        html += "  document.getElementById('time').innerText = d.time;";
-        html += "  document.getElementById('date').innerText = d.date;";
-        html += "  document.getElementById('sats').innerText = d.sats;";
-        html += "  document.getElementById('lat').innerText = d.lat;";
-        html += "  document.getElementById('lon').innerText = d.lon;";
-        html += "  document.getElementById('speed').innerText = d.speed + ' km/h';";
-        html += " }).catch(e=>console.error(e));";
-        html += "}";
-        html += "function sendBtn(b){ fetch('/btn?b='+b); }";
-        html += "setInterval(updateData, 1000); updateData();";
-        html += "</script>";
-        
-        html += "</body></html>";
+    <h3>Configuration</h3>
+    <div class="card">
+        <form action="/update" method="POST">
+            <label>1st KM Fare</label>
+            <input type="number" name="init" id="init" step="0.01" min="0">
+            <label>Per KM Rate</label>
+            <input type="number" name="add" id="add" step="0.01" min="0">
+            <label>Waiting Rate (per min)</label>
+            <input type="number" name="wait" id="wait" step="0.01" min="0">
+            <label>Timezone</label>
+            <select name="tz" id="tz">
+                <option value="330">Sri Lanka (UTC+5:30)</option>
+                <option value="0">UTC</option>
+                <option value="60">UK (UTC+1)</option>
+                <option value="-300">EST (UTC-5)</option>
+                <option value="-480">PST (UTC-8)</option>
+                <option value="540">JST (UTC+9)</option>
+                <option value="345">NPT (UTC+5:45)</option>
+                <option value="480">SGT (UTC+8)</option>
+            </select>
+            <button class="btn btn-primary" type="submit">Save Settings</button>
+        </form>
+    </div>
+
+    <h3>Virtual Controls</h3>
+    <div class="card">
+        <div class="btn-row">
+            <button onclick="sendBtn(1)" class="btn btn-action">Start/Stop</button>
+            <button onclick="sendBtn(2)" class="btn btn-action">Pause</button>
+        </div>
+        <div class="btn-row">
+            <button onclick="sendBtn(3)" class="btn btn-action">Time/Date</button>
+            <button onclick="sendBtn(4)" class="btn btn-action">Unused</button>
+        </div>
+        <button onclick="sendBtn(5)" class="btn btn-action">Unused</button>
+    </div>
+
+    <script>
+        function updateData() {
+            fetch('/data').then(r => r.json()).then(d => {
+                document.getElementById('time').innerText = d.time;
+                document.getElementById('date').innerText = d.date;
+                document.getElementById('sats').innerText = d.sats;
+                document.getElementById('lat').innerText = d.lat;
+                document.getElementById('lon').innerText = d.lon;
+                document.getElementById('speed').innerText = d.speed + ' km/h';
+            }).catch(e => console.error(e));
+        }
+        function sendBtn(b) { fetch('/btn?b=' + b); }
+        fetch('/config').then(r => r.json()).then(c => {
+            document.getElementById('init').value = c.init;
+            document.getElementById('add').value = c.add;
+            document.getElementById('wait').value = c.wait;
+            document.getElementById('tz').value = c.tz;
+        }).catch(e => console.error(e));
+        setInterval(updateData, 1000);
+        updateData();
+    </script>
+</body>
+</html>
+)rawliteral";
         
         server.send(200, "text/html", html);
     }
@@ -151,11 +177,35 @@ private:
         
         server.send(200, "application/json", json);
     }
+    
+    static void handleConfig() {
+        // Return current configuration values
+        String json = "{";
+        json += "\"init\":" + ConfigManager::formatFare(initialFareCents) + ",";
+        json += "\"add\":" + ConfigManager::formatFare(additionalFareCents) + ",";
+        json += "\"wait\":" + ConfigManager::formatFare(waitingRateCents) + ",";
+        json += "\"tz\":" + String(timezoneOffsetMinutes);
+        json += "}";
+        
+        server.send(200, "application/json", json);
+    }
 
     static void handleUpdate() {
-        if (server.hasArg("init")) initialFare = server.arg("init").toFloat();
-        if (server.hasArg("add")) additionalFare = server.arg("add").toFloat();
-        if (server.hasArg("tz")) timezoneOffsetMinutes = server.arg("tz").toInt();
+        if (server.hasArg("init")) {
+            initialFareCents = ConfigManager::parseFare(server.arg("init"));
+        }
+        if (server.hasArg("add")) {
+            additionalFareCents = ConfigManager::parseFare(server.arg("add"));
+        }
+        if (server.hasArg("wait")) {
+            waitingRateCents = ConfigManager::parseFare(server.arg("wait"));
+        }
+        if (server.hasArg("tz")) {
+            timezoneOffsetMinutes = server.arg("tz").toInt();
+        }
+        
+        // Save to NVS
+        ConfigManager::save();
         
         server.sendHeader("Location", "/");
         server.send(303, "text/plain", "OK");

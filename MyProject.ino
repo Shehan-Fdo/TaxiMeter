@@ -1,3 +1,4 @@
+#include "ConfigManager.h"
 #include "TaxiMeter.h"
 #include "WebServerManager.h"
 #include "Logger.h"
@@ -5,6 +6,7 @@
 void setup() {
     Serial.begin(115200);
     
+    ConfigManager::setup();  // Load saved config from NVS
     RTCManager::setup();
     GPSManager::setup();
     DisplayMAX7219::setup();

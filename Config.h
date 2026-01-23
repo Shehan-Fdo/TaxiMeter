@@ -28,9 +28,4 @@
 #define AP_SSID "TaxiMeter_Setup"
 #define AP_PASS "12345678"
 
-// --- Global Variables for Fare (Extern) ---
-extern float initialFare;      // Cost for 1st KM
-extern float additionalFare;   // Cost per subsequent KM
-extern int timezoneOffsetMinutes; // Timezone offset in minutes
-
 #endif // CONFIG_H

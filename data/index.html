@@ -1,0 +1,226 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Taxi Meter Setup</title>
+    <style>
+        body {
+            font-family: 'Segoe UI', sans-serif;
+            padding: 20px;
+            max-width: 400px;
+            margin: auto;
+            background: linear-gradient(135deg, #1a1a2e 0%, #16213e 100%);
+            color: #eee;
+            min-height: 100vh;
+        }
+        h2 {
+            color: #0f9b0f;
+            border-bottom: 1px solid #333;
+            padding-bottom: 8px;
+            margin-top: 25px;
+        }
+        input, select {
+            width: 100%;
+            padding: 12px;
+            margin: 8px 0;
+            box-sizing: border-box;
+            border-radius: 8px;
+            border: 1px solid #333;
+            background: #0f0f23;
+            color: #eee;
+            font-size: 16px;
+        }
+        input:focus, select:focus {
+            outline: none;
+            border-color: #0f9b0f;
+            box-shadow: 0 0 5px rgba(15, 155, 15, 0.3);
+        }
+        label {
+            display: block;
+            margin-top: 10px;
+            color: #aaa;
+            font-size: 14px;
+        }
+        .btn {
+            width: 100%;
+            padding: 15px;
+            margin: 5px 0;
+            border: none;
+            border-radius: 8px;
+            font-size: 16px;
+            cursor: pointer;
+            text-decoration: none;
+            display: block;
+            text-align: center;
+            transition: transform 0.1s, box-shadow 0.2s;
+        }
+        .btn:active {
+            transform: scale(0.98);
+        }
+        .btn-primary {
+            background: linear-gradient(135deg, #0f9b0f 0%, #0a7a0a 100%);
+            color: white;
+            font-weight: bold;
+        }
+        .btn-primary:hover {
+            box-shadow: 0 4px 15px rgba(15, 155, 15, 0.4);
+        }
+        .btn-action {
+            background: #0f0f23;
+            color: #00d9ff;
+            border: 1px solid #00d9ff;
+        }
+        .btn-action:hover {
+            background: #16213e;
+        }
+        .btn-row {
+            display: flex;
+            gap: 8px;
+        }
+        .btn-row .btn {
+            flex: 1;
+        }
+        .status-card {
+            background: rgba(15, 15, 35, 0.8);
+            padding: 15px;
+            border-radius: 12px;
+            margin-bottom: 20px;
+            border-left: 4px solid #0f9b0f;
+            backdrop-filter: blur(10px);
+        }
+        .status-row {
+            display: flex;
+            justify-content: space-between;
+            padding: 6px 0;
+            border-bottom: 1px solid rgba(255,255,255,0.05);
+        }
+        .status-row:last-child {
+            border-bottom: none;
+        }
+        .status-label {
+            color: #888;
+            font-size: 14px;
+        }
+        .status-value {
+            color: #eee;
+            font-weight: 500;
+        }
+        .status-value.gps-ok {
+            color: #0f9b0f;
+        }
+        .status-value.gps-bad {
+            color: #ff6b6b;
+        }
+    </style>
+</head>
+<body>
+    <h2>🚕 System Status</h2>
+    <div class="status-card">
+        <div class="status-row">
+            <span class="status-label">Local Time</span>
+            <span class="status-value" id="time">--:--:--</span>
+        </div>
+        <div class="status-row">
+            <span class="status-label">Date</span>
+            <span class="status-value" id="date">----/--/--</span>
+        </div>
+        <div class="status-row">
+            <span class="status-label">Satellites</span>
+            <span class="status-value" id="sats">-</span>
+        </div>
+        <div class="status-row">
+            <span class="status-label">Latitude</span>
+            <span class="status-value" id="lat">-</span>
+        </div>
+        <div class="status-row">
+            <span class="status-label">Longitude</span>
+            <span class="status-value" id="lon">-</span>
+        </div>
+        <div class="status-row">
+            <span class="status-label">Speed</span>
+            <span class="status-value" id="speed">- km/h</span>
+        </div>
+    </div>
+
+    <h2>⚙️ Configuration</h2>
+    <form action="/update" method="POST">
+        <label for="init">1st KM Fare</label>
+        <input type="number" id="init" name="init" step="0.01" min="0" placeholder="100.00">
+        
+        <label for="add">Rate per Additional KM</label>
+        <input type="number" id="add" name="add" step="0.01" min="0" placeholder="100.00">
+        
+        <label for="tz">Timezone</label>
+        <select id="tz" name="tz">
+            <option value="330">🇱🇰 Sri Lanka (UTC+5:30)</option>
+            <option value="0">🌍 UTC</option>
+            <option value="60">🇬🇧 UK (UTC+1)</option>
+            <option value="-300">🇺🇸 EST (UTC-5)</option>
+            <option value="-480">🇺🇸 PST (UTC-8)</option>
+            <option value="540">🇯🇵 JST (UTC+9)</option>
+            <option value="345">🇳🇵 NPT (UTC+5:45)</option>
+            <option value="480">🇸🇬 SGT (UTC+8)</option>
+        </select>
+        
+        <button class="btn btn-primary" type="submit">💾 Save Settings</button>
+    </form>
+
+    <h2>🎮 Virtual Controls</h2>
+    <div class="btn-row">
+        <a onclick="sendBtn(1)" class="btn btn-action">▶️ Start/Stop</a>
+        <a onclick="sendBtn(2)" class="btn btn-action">⏸️ Pause</a>
+    </div>
+    <div class="btn-row">
+        <a onclick="sendBtn(3)" class="btn btn-action">🕐 Time/Date</a>
+        <a onclick="sendBtn(4)" class="btn btn-action">4: Unused</a>
+    </div>
+    <a onclick="sendBtn(5)" class="btn btn-action">5: Unused</a>
+
+    <script>
+        function updateData() {
+            fetch('/data')
+                .then(r => r.json())
+                .then(d => {
+                    document.getElementById('time').innerText = d.time;
+                    document.getElementById('date').innerText = d.date;
+                    document.getElementById('sats').innerText = d.sats;
+                    
+                    const latEl = document.getElementById('lat');
+                    const lonEl = document.getElementById('lon');
+                    
+                    if (d.lat === "No Fix") {
+                        latEl.innerText = "No Fix";
+                        lonEl.innerText = "No Fix";
+                        latEl.className = "status-value gps-bad";
+                        lonEl.className = "status-value gps-bad";
+                    } else {
+                        latEl.innerText = d.lat;
+                        lonEl.innerText = d.lon;
+                        latEl.className = "status-value gps-ok";
+                        lonEl.className = "status-value gps-ok";
+                    }
+                    
+                    document.getElementById('speed').innerText = d.speed + ' km/h';
+                })
+                .catch(e => console.error('Fetch error:', e));
+        }
+        
+        function sendBtn(b) {
+            fetch('/btn?b=' + b);
+        }
+        
+        // Load current config values
+        fetch('/config')
+            .then(r => r.json())
+            .then(c => {
+                document.getElementById('init').value = c.init;
+                document.getElementById('add').value = c.add;
+                document.getElementById('tz').value = c.tz;
+            })
+            .catch(e => console.error('Config fetch error:', e));
+        
+        setInterval(updateData, 1000);
+        updateData();
+    </script>
+</body>
+</html>

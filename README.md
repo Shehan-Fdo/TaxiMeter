@@ -96,6 +96,11 @@ The system automatically synchronizes the RTC Time with GPS Time once every minu
 ---
 
 ## 6. How to Run
-1. **Libraries**: Install `RTClib`, `TinyGPS++`, and `TM1637Display` in Arduino IDE.
-2. **Hardware**: wiring according to the table above.
+1. **Libraries**: Install `RTClib`, `TinyGPS++`, and `TM1637Display` in Arduino IDE. `Preferences` is built-in.
+2. **Hardware**: Wiring according to the table above.
 3. **Upload**: Select ESP32 Dev Module and upload `MyProject.ino`.
+
+## 7. Configuration & Persistence
+- Connect to Wi-Fi `TaxiMeter_Setup` (Password: `12345678`).
+- Go to `http://192.168.4.1`.
+- Settings (Fare, Timezone) are now **saved to flash memory** and persist after reboot.

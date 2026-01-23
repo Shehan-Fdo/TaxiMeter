@@ -97,6 +97,26 @@ public:
         }
     }
 
+    // Show fare in cents with 2 decimal places (e.g. 12345 cents = 123.45)
+    static void showFareCents(int32_t cents) {
+        if (cents < 0) cents = 0;
+        if (cents > 99999999) cents = 99999999;
+        
+        for (int i = 0; i < 8; i++) {
+            if (cents == 0 && i > 2) { // Stop at 3rd digit (0.00)
+                writeRegister(MAX7219_REG_DIGIT0 + i, 0x0F); // Blank
+            } else {
+                int digit = cents % 10;
+                // Add decimal point at position 2 (0-indexed) -> between cents and whole
+                if (i == 2) { 
+                    digit |= 0x80; // Turn on DP
+                }
+                writeRegister(MAX7219_REG_DIGIT0 + i, digit);
+                cents /= 10;
+            }
+        }
+    }
+
 private:
     static void writeRegister(byte reg, byte data) {
         digitalWrite(MAX7219_CS_PIN, LOW);
