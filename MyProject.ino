@@ -1,5 +1,6 @@
 #include "TaxiMeter.h"
 #include "WebServerManager.h"
+#include "Logger.h"
 
 void setup() {
     Serial.begin(115200);

@@ -7,6 +7,7 @@
 #include "DisplayMAX7219.h"
 #include "DisplayTM1637.h"
 #include "ButtonHandler.h"
+#include "Logger.h"
 
 enum MeterState {
     STATE_IDLE,
@@ -41,11 +42,13 @@ public:
         DisplayMAX7219::showNumber(0);
         DisplayTM1637::showTime(0, 0, true);
         DisplayTM1637::showNumber2(0);
+        
+        Logger::log(LOG_INFO, "TaxiMeter", "System Ready");
     }
 
     static void update() {
         handleButtons();
-        handleGPSandRTC();
+        handleGPSandRTC(); // Now Safe
         
         switch (currentState) {
             case STATE_IDLE:
@@ -54,11 +57,11 @@ public:
                 
             case STATE_HIRED:
                 calculateFare();
-                handleDisplayToggle(); // MAX7219 Toggle
+                handleDisplayToggle(); 
                 break;
                 
             case STATE_PAUSED:
-                handleDisplayToggle(); // MAX7219 Toggle
+                handleDisplayToggle(); 
                 break;
                 
             case STATE_PAYMENT:
@@ -78,52 +81,44 @@ private:
     static double lastLat;
     static double lastLon;
     
-    // Display toggle vars (MAX7219)
     static unsigned long displayToggleTimer;
     static bool showFareOnMAX;
 
-    // Time/Date vars
     static unsigned long lastTimeUpdate;
     static bool colonState;
 
     static void handleButtons() {
-        // Toggle Work Status
-        if (ButtonHandler::isPressed(BUTTON_1_PIN)) {
+        // Use renamed method for compatibility if needed, or update if we changed signature.
+        // We added `isPressedByPin` in ButtonHandler to keep pin-based logic working.
+        
+        if (ButtonHandler::isPressedByPin(BUTTON_1_PIN)) {
             if (currentState == STATE_IDLE) {
                 startTrip();
             } else if (currentState == STATE_HIRED) {
                 stopTrip();
             }
-            delay(200); 
         }
         
-        // Pause
-        if (ButtonHandler::isPressed(BUTTON_2_PIN)) {
+        if (ButtonHandler::isPressedByPin(BUTTON_2_PIN)) {
             if (currentState == STATE_HIRED) {
                 currentState = STATE_PAUSED;
+                Logger::log(LOG_INFO, "Trip", "Paused");
             } else if (currentState == STATE_PAUSED) {
                 currentState = STATE_HIRED;
+                Logger::log(LOG_INFO, "Trip", "Resumed");
             }
-             delay(200);
         }
 
-        // Toggle Time/Date (Button 3)
-        if (ButtonHandler::isPressed(BUTTON_3_PIN)) {
+        if (ButtonHandler::isPressedByPin(BUTTON_3_PIN)) {
             if (timeMode == SHOW_TIME) timeMode = SHOW_DATE;
             else timeMode = SHOW_TIME;
-            delay(200);
         }
     }
 
     static void handleGPSandRTC() {
-        // Sync RTC from GPS if GPS time is valid and updated
-        if (GPSManager::gps.time.isValid() && GPSManager::gps.date.isValid() && GPSManager::gps.time.isUpdated()) {
-            // Simple sync logic: Sync only if year > 2020 (valid date)
+        // Only sync if GPS has a real fix
+        if (GPSManager::hasFix() && GPSManager::gps.time.isValid() && GPSManager::gps.date.isValid() && GPSManager::gps.time.isUpdated()) {
             if (GPSManager::gps.date.year() > 2020) {
-                 // Check if we need to sync? 
-                 // For now, let's blindly sync every time or check difference. 
-                 // Updating RTC continuously over I2C might be slightly heavy but acceptable for 1Hz.
-                 // Better: sync once every minute or so.
                  static unsigned long lastSync = 0;
                  if (millis() - lastSync > 60000) {
                      RTCManager::adjust(DateTime(
@@ -141,11 +136,10 @@ private:
     }
 
     static void updateTM1637Displays() {
-        // --- Display #1: Time / Date ---
+        // Safe RTC read
         DateTime now = RTCManager::now();
         
         if (timeMode == SHOW_TIME) {
-            // Blink colon every 500ms
             if (millis() - lastTimeUpdate > 500) {
                 colonState = !colonState;
                 lastTimeUpdate = millis();
@@ -155,28 +149,34 @@ private:
             DisplayTM1637::showDate(now.day(), now.month());
         }
 
-        // --- Display #2: Speed ---
-        int speed = (int)GPSManager::gps.speed.kmph();
+        // Speed only valid if GPS fixed
+        int speed = 0;
+        if (GPSManager::hasFix()) {
+            speed = (int)GPSManager::gps.speed.kmph();
+        }
         DisplayTM1637::showNumber2(speed);
     }
 
     static void startTrip() {
+        Logger::log(LOG_INFO, "Trip", "Started");
         currentState = STATE_HIRED;
         currentFare = initialFare; 
         totalDistance = 0.0;
         displayToggleTimer = millis();
         showFareOnMAX = true;
         
-        if (GPSManager::gps.location.isValid()) {
+        if (GPSManager::hasFix()) {
             lastLat = GPSManager::gps.location.lat();
             lastLon = GPSManager::gps.location.lng();
         } else {
             lastLat = 0.0;
             lastLon = 0.0;
+            Logger::log(LOG_WARN, "Trip", "Started without GPS Fix!");
         }
     }
 
     static void stopTrip() {
+        Logger::log(LOG_INFO, "Trip", "Stopped. Final Fare: " + String(currentFare));
         currentState = STATE_PAYMENT;
         delay(5000); 
         currentState = STATE_IDLE;
@@ -186,27 +186,42 @@ private:
     }
 
     static void calculateFare() {
-        if (GPSManager::gps.location.isValid()) {
-            double currentLat = GPSManager::gps.location.lat();
-            double currentLon = GPSManager::gps.location.lng();
+        // Guard: Need Fix
+        if (!GPSManager::hasFix()) {
+            // Option: Blink error or just don't increment?
+            // For now, doing nothing.
+            return;
+        }
+
+        double currentLat = GPSManager::gps.location.lat();
+        double currentLon = GPSManager::gps.location.lng();
+        
+        // Guard: Invalid zeroes
+        if (currentLat == 0.0 && currentLon == 0.0) return;
+        
+        if (lastLat != 0.0 && lastLon != 0.0) {
+            double dist = GPSManager::gps.distanceBetween(lastLat, lastLon, currentLat, currentLon);
             
-            if (lastLat != 0.0 && lastLon != 0.0) {
-                double dist = GPSManager::gps.distanceBetween(lastLat, lastLon, currentLat, currentLon);
-                if (dist > 5.0) { 
-                    totalDistance += (dist / 1000.0);
-                    lastLat = currentLat;
-                    lastLon = currentLon;
-                    
-                    if (totalDistance <= 1.0) {
-                        currentFare = initialFare;
-                    } else {
-                        currentFare = initialFare + ((totalDistance - 1.0) * additionalFare);
-                    }
+            // Filter noise: jumps > 100m in one cycle (approx 50ms) are impossible unless supersonic
+            // Also ignore tiny jitter < 5m
+            if (dist > 5.0 && dist < 100.0) { 
+                totalDistance += (dist / 1000.0);
+                lastLat = currentLat;
+                lastLon = currentLon;
+                
+                if (totalDistance <= 1.0) {
+                    currentFare = initialFare;
+                } else {
+                    currentFare = initialFare + ((totalDistance - 1.0) * additionalFare);
                 }
             } else {
-                 lastLat = currentLat;
-                 lastLon = currentLon;
+                // If jump is too large, reset anchor to current? No, that counts huge jump. 
+                // Just ignore it, likely glitch.
+                // But update 'last' if we trust it? No, keep anchor.
             }
+        } else {
+                lastLat = currentLat;
+                lastLon = currentLon;
         }
     }
 
