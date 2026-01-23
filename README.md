@@ -85,3 +85,13 @@ The meter handles stationary periods during a trip:
 1. **Libraries**: Install `RTClib`, `TinyGPS++`, and `TM1637Display`.
 2. **Wi-Fi**: Connect to `TaxiMeter_Setup` (Password: `12345678`).
 3. **Monitor**: Open Serial Monitor at **115200 baud** for live debug info.
+
+## 6. How to Run
+1. **Libraries**: Install `RTClib`, `TinyGPS++`, and `TM1637Display` in Arduino IDE. `Preferences` is built-in.
+2. **Hardware**: Wiring according to the table above.
+3. **Upload**: Select ESP32 Dev Module and upload `MyProject.ino`.
+
+## 7. Configuration & Persistence
+- Connect to Wi-Fi `TaxiMeter_Setup` (Password: `12345678`).
+- Go to `http://192.168.4.1`.
+- Settings (Fare, Timezone) are now **saved to flash memory** and persist after reboot.

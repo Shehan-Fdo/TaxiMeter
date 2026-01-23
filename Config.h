@@ -28,16 +28,4 @@
 #define AP_SSID "TaxiMeter_Setup"
 #define AP_PASS "12345678"
 
-// --- Global Variables for Fare (Extern) ---
-extern float initialFare;      // Cost for 1st KM
-extern float additionalFare;   // Cost per subsequent KM
-extern float waitingRatePerMin; // Cost per minute of waiting
-extern int timezoneOffsetMinutes; // Timezone offset in minutes
-extern bool use12HourFormat;   // 12 or 24 hour display
-
-// --- Live Activity Stats (Updated by TaxiMeter) ---
-extern float liveWaitingCharges;
-extern uint32_t liveWaitingSeconds;
-extern bool liveIsWaiting;
-
 #endif // CONFIG_H

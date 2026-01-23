@@ -2,6 +2,7 @@
 #define TAXI_METER_H
 
 #include "Config.h"
+#include "ConfigManager.h"
 #include "RTCManager.h"
 #include "GPSManager.h"
 #include "DisplayMAX7219.h"
@@ -28,7 +29,7 @@ public:
         currentState = STATE_IDLE;
         timeMode = SHOW_TIME;
         
-        currentFare = 0.0;
+        currentFare = 0; // Cents
         totalDistance = 0.0;
         
         displayToggleTimer = 0;
@@ -37,16 +38,10 @@ public:
         lastTimeUpdate = 0;
         colonState = false;
 
-        // Reset speed filtering
-        for (int i = 0; i < 5; i++) speedBuffer[i] = 0.0;
-        speedBufferIndex = 0;
-        lastDistanceUpdate = 0;
-        
-        // Reset waiting variables
-        waitingSeconds = 0;
-        waitingCharges = 0.0;
-        stopStartTime = 0;
+        accumulatedWaitingSeconds = 0;
+        currentSessionStart = 0;
         isWaiting = false;
+        waitingStartTime = 0;
 
         DisplayMAX7219::showNumber(0);
         DisplayTM1637::showTime(0, 0, true);
@@ -74,7 +69,7 @@ public:
                 break;
                 
             case STATE_PAYMENT:
-                DisplayMAX7219::showNumber((long)currentFare);
+                DisplayMAX7219::showFareCents(currentFare);
                 break;
         }
 
@@ -85,25 +80,22 @@ private:
     static MeterState currentState;
     static TimeDisplayMode timeMode;
     
-    static double currentFare;
+    static int32_t currentFare;   // Fare in cents (e.g., 10050 = 100.50)
     static double totalDistance;
+    static double lastLat;
+    static double lastLon;
+    
+    // Waiting time tracking
+    static unsigned long waitingStartTime;  // When current waiting session started
+    static unsigned long accumulatedWaitingSeconds; // Total waiting time for the trip
+    static unsigned long currentSessionStart; // Start of current waiting session
+    static bool isWaiting;                   // Currently in waiting mode
     
     static unsigned long displayToggleTimer;
     static bool showFareOnMAX;
 
     static unsigned long lastTimeUpdate;
     static bool colonState;
-
-    // Speed filtering and integration
-    static float speedBuffer[5];
-    static int speedBufferIndex;
-    static unsigned long lastDistanceUpdate;
-
-    // Waiting variables
-    static uint32_t waitingSeconds;
-    static float waitingCharges;
-    static unsigned long stopStartTime;
-    static bool isWaiting;
 
     static void handleButtons() {
         if (ButtonHandler::isPressedByPin(BUTTON_1_PIN) || WebServerManager::wasVirtualButtonPressed(0)) {
@@ -117,11 +109,9 @@ private:
         if (ButtonHandler::isPressedByPin(BUTTON_2_PIN) || WebServerManager::wasVirtualButtonPressed(1)) {
             if (currentState == STATE_HIRED) {
                 currentState = STATE_PAUSED;
-                lastDistanceUpdate = 0;
                 Logger::log(LOG_INFO, "Trip", "Paused");
             } else if (currentState == STATE_PAUSED) {
                 currentState = STATE_HIRED;
-                lastDistanceUpdate = millis();
                 Logger::log(LOG_INFO, "Trip", "Resumed");
             }
         }
@@ -130,9 +120,6 @@ private:
             if (timeMode == SHOW_TIME) timeMode = SHOW_DATE;
             else timeMode = SHOW_TIME;
         }
-        
-        WebServerManager::wasVirtualButtonPressed(3);
-        WebServerManager::wasVirtualButtonPressed(4);
     }
 
     static void handleGPSandRTC() {
@@ -155,7 +142,10 @@ private:
     }
 
     static void updateTM1637Displays() {
+        // Safe RTC read (stores UTC from GPS sync)
         DateTime utcNow = RTCManager::now();
+        
+        // Apply timezone offset
         DateTime localNow = utcNow + TimeSpan((int32_t)timezoneOffsetMinutes * 60);
         
         if (timeMode == SHOW_TIME) {
@@ -165,9 +155,14 @@ private:
             }
             
             int displayHour = localNow.hour();
-            if (use12HourFormat) {
-                displayHour = displayHour % 12;
-                if (displayHour == 0) displayHour = 12;
+            if (!is24HourFormat) {
+                // Convert to 12-hour format
+                if (displayHour == 0) {
+                    displayHour = 12; // Midnight
+                } else if (displayHour > 12) {
+                    displayHour -= 12; // PM hours
+                }
+                // Note: We don't show AM/PM indicator on 4-digit display
             }
             
             DisplayTM1637::showTime(displayHour, localNow.minute(), colonState);
@@ -175,35 +170,43 @@ private:
             DisplayTM1637::showDate(localNow.month(), localNow.day());
         }
 
-        // Display #2: Speed or Waiting Time
-        if (isWaiting && currentState == STATE_HIRED) {
-            int mins = waitingSeconds / 60;
-            int secs = waitingSeconds % 60;
-            // Format MM:SS
-            DisplayTM1637::showTime(mins, secs, true); 
+        // Speed only valid if GPS fixed
+        // Display #2: Show Waiting Time if waiting, else Speed
+        if (isWaiting) {
+            unsigned long displaySeconds = accumulatedWaitingSeconds;
+            if (currentSessionStart > 0) {
+                displaySeconds += (millis() - currentSessionStart) / 1000;
+            }
+            DisplayTM1637::showWaitingTime(displaySeconds);
         } else {
-            float avgSpeed = 0;
-            for(int i=0; i<5; i++) avgSpeed += speedBuffer[i];
-            avgSpeed /= 5.0;
-            DisplayTM1637::showNumber2((int)avgSpeed);
+            int speed = 0;
+            if (GPSManager::hasFix()) {
+                speed = (int)GPSManager::gps.speed.kmph();
+            }
+            DisplayTM1637::showNumber2(speed);
         }
     }
 
     static void startTrip() {
         Logger::log(LOG_INFO, "Trip", "Started");
         currentState = STATE_HIRED;
-        currentFare = initialFare; 
+        currentFare = initialFareCents; 
         totalDistance = 0.0;
-        waitingSeconds = 0;
-        waitingCharges = 0.0;
-        stopStartTime = 0;
+        accumulatedWaitingSeconds = 0;
+        currentSessionStart = 0;
         isWaiting = false;
+        waitingStartTime = 0;
         displayToggleTimer = millis();
         showFareOnMAX = true;
         
-        for (int i = 0; i < 5; i++) speedBuffer[i] = 0.0;
-        speedBufferIndex = 0;
-        lastDistanceUpdate = millis();
+        if (GPSManager::hasFix()) {
+            lastLat = GPSManager::gps.location.lat();
+            lastLon = GPSManager::gps.location.lng();
+        } else {
+            lastLat = 0.0;
+            lastLon = 0.0;
+            Logger::log(LOG_WARN, "Trip", "Started without GPS Fix!");
+        }
     }
 
     static void stopTrip() {
@@ -211,73 +214,94 @@ private:
         currentState = STATE_PAYMENT;
         delay(5000); 
         currentState = STATE_IDLE;
-        currentFare = 0.0;
+        currentFare = 0;
         totalDistance = 0.0;
-        waitingSeconds = 0;
-        waitingCharges = 0.0;
+        // Reset waiting mode variables
+        accumulatedWaitingSeconds = 0;
+        currentSessionStart = 0;
         isWaiting = false;
-        lastDistanceUpdate = 0;
+        waitingStartTime = 0;
         DisplayMAX7219::showNumber(0);
     }
 
     static void calculateFare() {
+        // Guard: Need Fix
         if (!GPSManager::hasFix()) {
-            lastDistanceUpdate = 0;
             return;
         }
 
-        float rawSpeed = (float)GPSManager::gps.speed.kmph();
-        unsigned long now = millis();
+        double currentLat = GPSManager::gps.location.lat();
+        double currentLon = GPSManager::gps.location.lng();
+        int currentSpeed = (int)GPSManager::gps.speed.kmph();
         
-        speedBuffer[speedBufferIndex] = rawSpeed;
-        speedBufferIndex = (speedBufferIndex + 1) % 5;
-        float avgSpeed = 0.0;
-        for (int i = 0; i < 5; i++) avgSpeed += speedBuffer[i];
-        avgSpeed /= 5.0f;
-
-        if (lastDistanceUpdate > 0) {
-            unsigned long deltaT = now - lastDistanceUpdate;
-            if (deltaT > 2000) deltaT = 2000;
-
-            if (avgSpeed < 3.0f) {
-                if (stopStartTime == 0) stopStartTime = now;
-                
-                if (now - stopStartTime > 3000) {
-                    if (!isWaiting) {
-                        isWaiting = true;
-                        Logger::log(LOG_INFO, "Trip", "Waiting Time Started");
-                    }
-                    
-                    float deltaWaitMinutes = (float)deltaT / 60000.0f;
-                    waitingCharges += (deltaWaitMinutes * waitingRatePerMin);
-                    
-                    static unsigned long subSeconds = 0;
-                    subSeconds += deltaT;
-                    if (subSeconds >= 1000) {
-                        waitingSeconds += (subSeconds / 1000);
-                        subSeconds %= 1000;
-                    }
+        // Waiting Time Logic (trigger at <5 km/h due to GPS inaccuracy)
+        if (currentSpeed < 5) {
+            if (!isWaiting && waitingStartTime == 0) {
+                // First time speed hit threshold, start the detection timer
+                waitingStartTime = millis();
+            } else if (!isWaiting && waitingStartTime != 0) {
+                // Check if we've been below threshold for > 3 seconds
+                if ((millis() - waitingStartTime) > 3000) {
+                    isWaiting = true;
+                    currentSessionStart = millis();
+                    Logger::log(LOG_INFO, "Waiting", "Started");
                 }
-            } else {
-                stopStartTime = 0;
-                isWaiting = false;
-                
-                double deltaDist = (double)avgSpeed * ((double)deltaT / 3600000.0);
-                totalDistance += deltaDist;
             }
-            
-            lastDistanceUpdate = now;
         } else {
-            lastDistanceUpdate = now;
+            // Speed >= 5, exit waiting mode
+            if (isWaiting) {
+                // Add this session's time to the accumulated total
+                unsigned long sessionDuration = (millis() - currentSessionStart) / 1000;
+                accumulatedWaitingSeconds += sessionDuration;
+                isWaiting = false;
+                Logger::log(LOG_INFO, "Waiting", "Ended. Session: " + String(sessionDuration) + "s, Total: " + String(accumulatedWaitingSeconds) + "s");
+            }
+            waitingStartTime = 0;
+            currentSessionStart = 0;
         }
-
-        double baseFare = (double)initialFare;
-        double distanceFare = (totalDistance > 1.0) ? (totalDistance - 1.0) * (double)additionalFare : 0;
-        currentFare = baseFare + distanceFare + (double)waitingCharges;
-
-        liveWaitingSeconds = waitingSeconds;
-        liveWaitingCharges = waitingCharges;
-        liveIsWaiting = isWaiting;
+        
+        // Calculate waiting fare (cents per minute, pro-rated)
+        int32_t waitingFare = 0;
+        unsigned long totalWaitingSeconds = accumulatedWaitingSeconds;
+        if (isWaiting && currentSessionStart > 0) {
+            // Add ongoing session time
+            totalWaitingSeconds += (millis() - currentSessionStart) / 1000;
+        }
+        if (totalWaitingSeconds > 0) {
+            waitingFare = (totalWaitingSeconds * waitingRateCents) / 60;
+        }
+        
+        // Distance Fare Calculation
+        int32_t distanceFare = initialFareCents;
+        
+        // Guard: Invalid zeroes
+        if (currentLat == 0.0 && currentLon == 0.0) {
+            currentFare = distanceFare + waitingFare;
+            return;
+        }
+        
+        if (lastLat != 0.0 && lastLon != 0.0 && currentSpeed >= 5) {
+            double dist = GPSManager::gps.distanceBetween(lastLat, lastLon, currentLat, currentLon);
+            
+            // Filter noise
+            if (dist > 5.0 && dist < 100.0) { 
+                totalDistance += (dist / 1000.0);
+                lastLat = currentLat;
+                lastLon = currentLon;
+                
+                if (totalDistance <= 1.0) {
+                    distanceFare = initialFareCents;
+                } else {
+                    distanceFare = initialFareCents + (int32_t)((totalDistance - 1.0) * additionalFareCents);
+                }
+            }
+        } else {
+            lastLat = currentLat;
+            lastLon = currentLon;
+        }
+        
+        // Total fare = distance + waiting
+        currentFare = distanceFare + waitingFare;
     }
 
     static void handleDisplayToggle() {
@@ -297,7 +321,7 @@ private:
         DisplayMAX7219::clear();
         delay(100); 
         
-        if (!showFareOnMAX) DisplayMAX7219::showNumber((long)currentFare);
+        if (!showFareOnMAX) DisplayMAX7219::showFareCents(currentFare);
         else DisplayMAX7219::showDistance(totalDistance);
         
         for (int i = 0; i <= 8; i++) {
@@ -307,7 +331,7 @@ private:
     }
 
     static void updateMAXDisplay() {
-        if (showFareOnMAX) DisplayMAX7219::showNumber((long)currentFare);
+        if (showFareOnMAX) DisplayMAX7219::showFareCents(currentFare);
         else DisplayMAX7219::showDistance(totalDistance);
     }
 };
@@ -315,20 +339,17 @@ private:
 // Static member definitions
 MeterState TaxiMeter::currentState = STATE_IDLE;
 TimeDisplayMode TaxiMeter::timeMode = SHOW_TIME;
-double TaxiMeter::currentFare = 0.0;
+int32_t TaxiMeter::currentFare = 0;
 double TaxiMeter::totalDistance = 0.0;
+double TaxiMeter::lastLat = 0.0;
+double TaxiMeter::lastLon = 0.0;
+unsigned long TaxiMeter::waitingStartTime = 0;
+unsigned long TaxiMeter::accumulatedWaitingSeconds = 0;
+unsigned long TaxiMeter::currentSessionStart = 0;
+bool TaxiMeter::isWaiting = false;
 unsigned long TaxiMeter::displayToggleTimer = 0;
 bool TaxiMeter::showFareOnMAX = true;
 unsigned long TaxiMeter::lastTimeUpdate = 0;
 bool TaxiMeter::colonState = false;
-
-float TaxiMeter::speedBuffer[5];
-int TaxiMeter::speedBufferIndex = 0;
-unsigned long TaxiMeter::lastDistanceUpdate = 0;
-
-uint32_t TaxiMeter::waitingSeconds = 0;
-float TaxiMeter::waitingCharges = 0.0;
-unsigned long TaxiMeter::stopStartTime = 0;
-bool TaxiMeter::isWaiting = false;
 
 #endif // TAXI_METER_H
