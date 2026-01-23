@@ -147,7 +147,7 @@ private:
         DateTime utcNow = RTCManager::now();
         
         // Apply timezone offset
-        DateTime localNow = utcNow + TimeSpan(0, 0, timezoneOffsetMinutes, 0);
+        DateTime localNow = utcNow + TimeSpan((int32_t)timezoneOffsetMinutes * 60);
         
         if (timeMode == SHOW_TIME) {
             if (millis() - lastTimeUpdate > 500) {
@@ -156,7 +156,7 @@ private:
             }
             DisplayTM1637::showTime(localNow.hour(), localNow.minute(), colonState);
         } else {
-            DisplayTM1637::showDate(localNow.day(), localNow.month());
+            DisplayTM1637::showDate(localNow.month(), localNow.day());
         }
 
         // Speed only valid if GPS fixed

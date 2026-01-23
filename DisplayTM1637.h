@@ -36,10 +36,10 @@ public:
         display1.showNumberDecEx(displayValue, dots, true);
     }
 
-    // Show Date: DD.MM
-    static void showDate(int day, int month) {
-        int displayValue = (day * 100) + month;
-        uint8_t dots = 0x40; // Use colon/dot to separate
+    // Show Date: MMDD (No Colon/Dots)
+    static void showDate(int month, int day) {
+        int displayValue = (month * 100) + day;
+        uint8_t dots = 0x00; // No dots/colon
         display1.showNumberDecEx(displayValue, dots, true);
     }
 };
