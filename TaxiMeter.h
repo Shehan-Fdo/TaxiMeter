@@ -7,6 +7,7 @@
 #include "DisplayMAX7219.h"
 #include "DisplayTM1637.h"
 #include "ButtonHandler.h"
+#include "WebServerManager.h"
 #include "Logger.h"
 
 enum MeterState {
@@ -88,10 +89,10 @@ private:
     static bool colonState;
 
     static void handleButtons() {
-        // Use renamed method for compatibility if needed, or update if we changed signature.
-        // We added `isPressedByPin` in ButtonHandler to keep pin-based logic working.
+        // Physical OR Virtual button press triggers action
         
-        if (ButtonHandler::isPressedByPin(BUTTON_1_PIN)) {
+        // Button 1: Start/Stop
+        if (ButtonHandler::isPressedByPin(BUTTON_1_PIN) || WebServerManager::wasVirtualButtonPressed(0)) {
             if (currentState == STATE_IDLE) {
                 startTrip();
             } else if (currentState == STATE_HIRED) {
@@ -99,7 +100,8 @@ private:
             }
         }
         
-        if (ButtonHandler::isPressedByPin(BUTTON_2_PIN)) {
+        // Button 2: Pause/Resume
+        if (ButtonHandler::isPressedByPin(BUTTON_2_PIN) || WebServerManager::wasVirtualButtonPressed(1)) {
             if (currentState == STATE_HIRED) {
                 currentState = STATE_PAUSED;
                 Logger::log(LOG_INFO, "Trip", "Paused");
@@ -109,10 +111,15 @@ private:
             }
         }
 
-        if (ButtonHandler::isPressedByPin(BUTTON_3_PIN)) {
+        // Button 3: Time/Date Toggle
+        if (ButtonHandler::isPressedByPin(BUTTON_3_PIN) || WebServerManager::wasVirtualButtonPressed(2)) {
             if (timeMode == SHOW_TIME) timeMode = SHOW_DATE;
             else timeMode = SHOW_TIME;
         }
+        
+        // Button 4 and 5: Unused but check to clear flags if needed
+        WebServerManager::wasVirtualButtonPressed(3);
+        WebServerManager::wasVirtualButtonPressed(4);
     }
 
     static void handleGPSandRTC() {
@@ -136,17 +143,20 @@ private:
     }
 
     static void updateTM1637Displays() {
-        // Safe RTC read
-        DateTime now = RTCManager::now();
+        // Safe RTC read (stores UTC from GPS sync)
+        DateTime utcNow = RTCManager::now();
+        
+        // Apply timezone offset
+        DateTime localNow = utcNow + TimeSpan(0, 0, timezoneOffsetMinutes, 0);
         
         if (timeMode == SHOW_TIME) {
             if (millis() - lastTimeUpdate > 500) {
                 colonState = !colonState;
                 lastTimeUpdate = millis();
             }
-            DisplayTM1637::showTime(now.hour(), now.minute(), colonState);
+            DisplayTM1637::showTime(localNow.hour(), localNow.minute(), colonState);
         } else {
-            DisplayTM1637::showDate(now.day(), now.month());
+            DisplayTM1637::showDate(localNow.day(), localNow.month());
         }
 
         // Speed only valid if GPS fixed

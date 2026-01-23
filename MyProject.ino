@@ -18,7 +18,6 @@ void setup() {
 
 void loop() {
     GPSManager::update();
-    RTCManager::update();
     TaxiMeter::update();
     WebServerManager::handleClient();
     
