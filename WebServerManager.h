@@ -110,6 +110,11 @@ private:
                 <option value="345">NPT (UTC+5:45)</option>
                 <option value="480">SGT (UTC+8)</option>
             </select>
+            <label>Time Format</label>
+            <select name="timeformat" id="timeformat">
+                <option value="1">24 Hour</option>
+                <option value="0">12 Hour</option>
+            </select>
             <button class="btn btn-primary" type="submit">Save Settings</button>
         </form>
     </div>
@@ -144,6 +149,7 @@ private:
             document.getElementById('add').value = c.add;
             document.getElementById('wait').value = c.wait;
             document.getElementById('tz').value = c.tz;
+            document.getElementById('timeformat').value = c.timeformat;
         }).catch(e => console.error(e));
         setInterval(updateData, 1000);
         updateData();
@@ -184,7 +190,8 @@ private:
         json += "\"init\":" + ConfigManager::formatFare(initialFareCents) + ",";
         json += "\"add\":" + ConfigManager::formatFare(additionalFareCents) + ",";
         json += "\"wait\":" + ConfigManager::formatFare(waitingRateCents) + ",";
-        json += "\"tz\":" + String(timezoneOffsetMinutes);
+        json += "\"tz\":" + String(timezoneOffsetMinutes) + ",";
+        json += "\"timeformat\":" + String(is24HourFormat ? 1 : 0);
         json += "}";
         
         server.send(200, "application/json", json);
@@ -202,6 +209,9 @@ private:
         }
         if (server.hasArg("tz")) {
             timezoneOffsetMinutes = server.arg("tz").toInt();
+        }
+        if (server.hasArg("timeformat")) {
+            is24HourFormat = (server.arg("timeformat").toInt() == 1);
         }
         
         // Save to NVS

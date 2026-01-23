@@ -161,7 +161,19 @@ private:
                 colonState = !colonState;
                 lastTimeUpdate = millis();
             }
-            DisplayTM1637::showTime(localNow.hour(), localNow.minute(), colonState);
+            
+            int displayHour = localNow.hour();
+            if (!is24HourFormat) {
+                // Convert to 12-hour format
+                if (displayHour == 0) {
+                    displayHour = 12; // Midnight
+                } else if (displayHour > 12) {
+                    displayHour -= 12; // PM hours
+                }
+                // Note: We don't show AM/PM indicator on 4-digit display
+            }
+            
+            DisplayTM1637::showTime(displayHour, localNow.minute(), colonState);
         } else {
             DisplayTM1637::showDate(localNow.month(), localNow.day());
         }
@@ -212,6 +224,11 @@ private:
         currentState = STATE_IDLE;
         currentFare = 0.0;
         totalDistance = 0.0;
+        // Reset waiting mode variables
+        accumulatedWaitingSeconds = 0;
+        currentSessionStart = 0;
+        isWaiting = false;
+        waitingStartTime = 0;
         DisplayMAX7219::showNumber(0);
     }
 
