@@ -31,5 +31,6 @@
 // --- Global Variables for Fare (Extern) ---
 extern float initialFare;      // Cost for 1st KM
 extern float additionalFare;   // Cost per subsequent KM
+extern int timezoneOffsetMinutes; // Timezone offset in minutes
 
 #endif // CONFIG_H
