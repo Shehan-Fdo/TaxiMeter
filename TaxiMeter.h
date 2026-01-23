@@ -84,8 +84,9 @@ private:
     static double lastLon;
     
     // Waiting time tracking
-    static unsigned long waitingStartTime;  // When speed first went to 0
-    static unsigned long totalWaitingSeconds; // Accumulated waiting time
+    static unsigned long waitingStartTime;  // When current waiting session started
+    static unsigned long accumulatedWaitingSeconds; // Total waiting time for the trip
+    static unsigned long currentSessionStart; // Start of current waiting session
     static bool isWaiting;                   // Currently in waiting mode
     
     static unsigned long displayToggleTimer;
@@ -168,7 +169,11 @@ private:
         // Speed only valid if GPS fixed
         // Display #2: Show Waiting Time if waiting, else Speed
         if (isWaiting) {
-            DisplayTM1637::showWaitingTime(totalWaitingSeconds);
+            unsigned long displaySeconds = accumulatedWaitingSeconds;
+            if (currentSessionStart > 0) {
+                displaySeconds += (millis() - currentSessionStart) / 1000;
+            }
+            DisplayTM1637::showWaitingTime(displaySeconds);
         } else {
             int speed = 0;
             if (GPSManager::hasFix()) {
@@ -183,7 +188,8 @@ private:
         currentState = STATE_HIRED;
         currentFare = initialFareCents; 
         totalDistance = 0.0;
-        totalWaitingSeconds = 0;
+        accumulatedWaitingSeconds = 0;
+        currentSessionStart = 0;
         isWaiting = false;
         waitingStartTime = 0;
         displayToggleTimer = millis();
@@ -222,31 +228,36 @@ private:
         // Waiting Time Logic (trigger at <5 km/h due to GPS inaccuracy)
         if (currentSpeed < 5) {
             if (!isWaiting && waitingStartTime == 0) {
-                // First time speed hit threshold, start the timer
+                // First time speed hit threshold, start the detection timer
                 waitingStartTime = millis();
             } else if (!isWaiting && waitingStartTime != 0) {
                 // Check if we've been below threshold for > 3 seconds
                 if ((millis() - waitingStartTime) > 3000) {
                     isWaiting = true;
+                    currentSessionStart = millis();
                     Logger::log(LOG_INFO, "Waiting", "Started");
                 }
-            }
-            
-            if (isWaiting) {
-                // Accumulate waiting time
-                totalWaitingSeconds = (millis() - waitingStartTime) / 1000;
             }
         } else {
             // Speed >= 5, exit waiting mode
             if (isWaiting) {
+                // Add this session's time to the accumulated total
+                unsigned long sessionDuration = (millis() - currentSessionStart) / 1000;
+                accumulatedWaitingSeconds += sessionDuration;
                 isWaiting = false;
-                Logger::log(LOG_INFO, "Waiting", "Ended. Total: " + String(totalWaitingSeconds) + "s");
+                Logger::log(LOG_INFO, "Waiting", "Ended. Session: " + String(sessionDuration) + "s, Total: " + String(accumulatedWaitingSeconds) + "s");
             }
             waitingStartTime = 0;
+            currentSessionStart = 0;
         }
         
         // Calculate waiting fare (cents per minute, pro-rated)
         int32_t waitingFare = 0;
+        unsigned long totalWaitingSeconds = accumulatedWaitingSeconds;
+        if (isWaiting && currentSessionStart > 0) {
+            // Add ongoing session time
+            totalWaitingSeconds += (millis() - currentSessionStart) / 1000;
+        }
         if (totalWaitingSeconds > 0) {
             waitingFare = (totalWaitingSeconds * waitingRateCents) / 60;
         }
@@ -324,7 +335,8 @@ double TaxiMeter::totalDistance = 0.0;
 double TaxiMeter::lastLat = 0.0;
 double TaxiMeter::lastLon = 0.0;
 unsigned long TaxiMeter::waitingStartTime = 0;
-unsigned long TaxiMeter::totalWaitingSeconds = 0;
+unsigned long TaxiMeter::accumulatedWaitingSeconds = 0;
+unsigned long TaxiMeter::currentSessionStart = 0;
 bool TaxiMeter::isWaiting = false;
 unsigned long TaxiMeter::displayToggleTimer = 0;
 bool TaxiMeter::showFareOnMAX = true;
