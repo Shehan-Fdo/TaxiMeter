@@ -108,6 +108,17 @@ private:
         
         if (ButtonHandler::isPressedByPin(BUTTON_2_PIN) || WebServerManager::wasVirtualButtonPressed(1)) {
             if (currentState == STATE_HIRED) {
+                // If we are waiting, commit the waiting time before pausing
+                if (isWaiting) {
+                    if (currentSessionStart > 0) {
+                        accumulatedWaitingSeconds += (millis() - currentSessionStart) / 1000;
+                    }
+                    isWaiting = false;
+                    currentSessionStart = 0;
+                    waitingStartTime = 0;
+                    Logger::log(LOG_INFO, "Waiting", "Paused with Trip");
+                }
+                
                 currentState = STATE_PAUSED;
                 Logger::log(LOG_INFO, "Trip", "Paused");
             } else if (currentState == STATE_PAUSED) {
@@ -235,29 +246,42 @@ private:
         int currentSpeed = (int)GPSManager::gps.speed.kmph();
         
         // Waiting Time Logic (trigger at <5 km/h due to GPS inaccuracy)
-        if (currentSpeed < 5) {
-            if (!isWaiting && waitingStartTime == 0) {
-                // First time speed hit threshold, start the detection timer
-                waitingStartTime = millis();
-            } else if (!isWaiting && waitingStartTime != 0) {
-                // Check if we've been below threshold for > 3 seconds
-                if ((millis() - waitingStartTime) > 3000) {
-                    isWaiting = true;
-                    currentSessionStart = millis();
-                    Logger::log(LOG_INFO, "Waiting", "Started");
+        // Waiting Time Logic (trigger at <5 km/h due to GPS inaccuracy)
+        bool isMoving = (currentSpeed >= 5);
+
+        if (!isMoving) {
+            // Ensure we are in a valid state to wait (must be HIRED)
+            if (currentState == STATE_HIRED) {
+                if (!isWaiting) {
+                    if (waitingStartTime == 0) {
+                        // First time speed hit threshold, start the detection timer
+                        waitingStartTime = millis();
+                    } else {
+                        // Check if we've been below threshold for > 3 seconds
+                        if ((millis() - waitingStartTime) > 3000) {
+                            isWaiting = true;
+                            currentSessionStart = millis();
+                            waitingStartTime = 0; // Reset start time once waiting begins
+                            Logger::log(LOG_INFO, "Waiting", "Started");
+                        }
+                    }
                 }
+                // If already waiting, we just stay waiting.
             }
         } else {
-            // Speed >= 5, exit waiting mode
+            // Speed >= 5, exit waiting mode IMMEDIATELY
+            waitingStartTime = 0; // Reset detection timer if we moved
+            
             if (isWaiting) {
                 // Add this session's time to the accumulated total
-                unsigned long sessionDuration = (millis() - currentSessionStart) / 1000;
-                accumulatedWaitingSeconds += sessionDuration;
+                if (currentSessionStart > 0) {
+                   unsigned long sessionDuration = (millis() - currentSessionStart) / 1000;
+                   accumulatedWaitingSeconds += sessionDuration;
+                }
                 isWaiting = false;
-                Logger::log(LOG_INFO, "Waiting", "Ended. Session: " + String(sessionDuration) + "s, Total: " + String(accumulatedWaitingSeconds) + "s");
+                currentSessionStart = 0;
+                Logger::log(LOG_INFO, "Waiting", "Ended. Speed > 5km/h.");
             }
-            waitingStartTime = 0;
-            currentSessionStart = 0;
         }
         
         // Calculate waiting fare (cents per minute, pro-rated)
