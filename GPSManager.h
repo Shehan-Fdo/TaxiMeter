@@ -55,7 +55,8 @@ public:
             Serial.print(gps.satellites.value());
             Serial.print(" | Age: ");
             Serial.print(millis() - lastFixTime);
-            Serial.println("ms)");
+            Serial.print("ms | Chars: ");
+            Serial.println(gps.charsProcessed());
         }
     }
 };

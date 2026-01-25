@@ -10,8 +10,8 @@ public:
     static TM1637Display display2;
 
     static void setup() {
-        display1.setBrightness(0x0f);
-        display2.setBrightness(0x0f);
+        display1.setBrightness(0x02); // Reduced brightness to save power/heat
+        display2.setBrightness(0x02);
     }
 
     // Standard number display
@@ -23,27 +23,28 @@ public:
         display2.showNumberDec(num);
     }
 
-    // Show Time: HH:MM with flashing colon
+    // Show Time: HH:MM on Display 2
     static void showTime(int hours, int minutes, bool colon) {
-        // Format: HHMM
         int displayValue = (hours * 100) + minutes;
-        // 0x40 is the center colon for some TM1637 modules (mask)
-        // standard library uses 0x80 or 0x40 depending on config. 
-        // For standard 4-digit clock display: 0b01000000 = 0x40
-        // standard TM1637Display lib uses showNumberDecEx(num, dots, leading_zeros)
-        // dots: 0x80 (Colon), 0x40 (Dot) usually. try 0x40 first.
         uint8_t dots = colon ? 0x40 : 0x00; 
-        display1.showNumberDecEx(displayValue, dots, true);
+        display2.showNumberDecEx(displayValue, dots, true);
     }
 
-    // Show Date: MMDD (No Colon/Dots)
+    // Show Date: MMDD on Display 2
     static void showDate(int month, int day) {
         int displayValue = (month * 100) + day;
-        uint8_t dots = 0x00; // No dots/colon
-        display1.showNumberDecEx(displayValue, dots, true);
+        uint8_t dots = 0x00; 
+        display2.showNumberDecEx(displayValue, dots, true);
     }
     
-    // Show Waiting Time: MM:SS on display2
+    // Show Fare: 0-9999 on Display 1
+    static void showFare(int fare) {
+        if (fare > 9999) fare = 9999;
+        display1.showNumberDec(fare);
+    }
+
+    // Show Waiting Time: MM:SS on Display 2 (Optional, if we want wait time on TM1637 too?)
+    // User requested Waiting Time on MAX7219. But let's keep this method available for Display 2 just in case.
     static void showWaitingTime(unsigned long seconds) {
         int minutes = seconds / 60;
         int secs = seconds % 60;

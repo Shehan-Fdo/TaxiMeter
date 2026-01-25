@@ -32,20 +32,11 @@ public:
         currentFare = 0; // Cents
         totalDistance = 0.0;
         
-        displayToggleTimer = 0;
-        showFareOnMAX = true;
-        
-        lastTimeUpdate = 0;
-        colonState = false;
-
-        accumulatedWaitingSeconds = 0;
-        currentSessionStart = 0;
-        isWaiting = false;
         waitingStartTime = 0;
 
-        DisplayMAX7219::showNumber(0);
+        DisplayMAX7219::showSplitSpeedDist(0, 0.0);
+        DisplayTM1637::showFare(0);
         DisplayTM1637::showTime(0, 0, true);
-        DisplayTM1637::showNumber2(0);
         
         Logger::log(LOG_INFO, "TaxiMeter", "System Ready");
     }
@@ -56,20 +47,21 @@ public:
         
         switch (currentState) {
             case STATE_IDLE:
-                DisplayMAX7219::showNumber(0);
+                DisplayMAX7219::showSplitSpeedDist(0, 0.0);
                 break;
                 
             case STATE_HIRED:
                 calculateFare();
-                handleDisplayToggle(); 
+                updateMAXDisplay(); 
                 break;
                 
             case STATE_PAUSED:
-                handleDisplayToggle(); 
+                updateMAXDisplay(); 
                 break;
                 
             case STATE_PAYMENT:
-                DisplayMAX7219::showFareCents(currentFare);
+                DisplayTM1637::showFare(currentFare / 100);
+                DisplayMAX7219::showSplitSpeedDist(0, totalDistance);
                 break;
         }
 
@@ -91,9 +83,6 @@ private:
     static unsigned long currentSessionStart; // Start of current waiting session
     static bool isWaiting;                   // Currently in waiting mode
     
-    static unsigned long displayToggleTimer;
-    static bool showFareOnMAX;
-
     static unsigned long lastTimeUpdate;
     static bool colonState;
 
@@ -153,10 +142,12 @@ private:
     }
 
     static void updateTM1637Displays() {
+        // Display 1: Fare (Price)
+        DisplayTM1637::showFare(currentFare / 100);
+
+        // Display 2: Time / Date
         // Safe RTC read (stores UTC from GPS sync)
         DateTime utcNow = RTCManager::now();
-        
-        // Apply timezone offset
         DateTime localNow = utcNow + TimeSpan((int32_t)timezoneOffsetMinutes * 60);
         
         if (timeMode == SHOW_TIME) {
@@ -164,37 +155,14 @@ private:
                 colonState = !colonState;
                 lastTimeUpdate = millis();
             }
-            
             int displayHour = localNow.hour();
             if (!is24HourFormat) {
-                // Convert to 12-hour format
-                if (displayHour == 0) {
-                    displayHour = 12; // Midnight
-                } else if (displayHour > 12) {
-                    displayHour -= 12; // PM hours
-                }
-                // Note: We don't show AM/PM indicator on 4-digit display
+                if (displayHour == 0) displayHour = 12;
+                else if (displayHour > 12) displayHour -= 12;
             }
-            
             DisplayTM1637::showTime(displayHour, localNow.minute(), colonState);
         } else {
             DisplayTM1637::showDate(localNow.month(), localNow.day());
-        }
-
-        // Speed only valid if GPS fixed
-        // Display #2: Show Waiting Time if waiting, else Speed
-        if (isWaiting) {
-            unsigned long displaySeconds = accumulatedWaitingSeconds;
-            if (currentSessionStart > 0) {
-                displaySeconds += (millis() - currentSessionStart) / 1000;
-            }
-            DisplayTM1637::showWaitingTime(displaySeconds);
-        } else {
-            int speed = 0;
-            if (GPSManager::hasFix()) {
-                speed = (int)GPSManager::gps.speed.kmph();
-            }
-            DisplayTM1637::showNumber2(speed);
         }
     }
 
@@ -207,8 +175,7 @@ private:
         currentSessionStart = 0;
         isWaiting = false;
         waitingStartTime = 0;
-        displayToggleTimer = millis();
-        showFareOnMAX = true;
+        waitingStartTime = 0;
         
         if (GPSManager::hasFix()) {
             lastLat = GPSManager::gps.location.lat();
@@ -308,74 +275,61 @@ private:
             double dist = GPSManager::gps.distanceBetween(lastLat, lastLon, currentLat, currentLon);
             
             // Filter noise
-            // Filter noise
             if (dist > 5.0 && dist < 100.0) { 
                 totalDistance += (dist / 1000.0);
                 lastLat = currentLat;
                 lastLon = currentLon;
-                
-                if (totalDistance <= 1.0) {
-                    distanceFare = initialFareCents;
-                } else {
-                    // Calculate distance beyond the first KM
-                    double billedDistance = totalDistance - 1.0;
-                    
-                    // Quantize to 10-meter steps (0.01 km)
-                    // Floor division: we only charge for COMPLETED 10m chunks
-                    long steps = (long)(billedDistance / 0.01);
-                    
-                    // Calculate cost per 10m step
-                    // additionalFareCents is cost per 1000m. Cost per 10m is (rate / 100).
-                    int32_t costPerStep = additionalFareCents / 100;
-                    
-                    distanceFare = initialFareCents + (steps * costPerStep);
-
-                    // Debug Log every 10 waiting/distance updates roughly
-                     static unsigned long lastLog = 0;
-                     if (millis() - lastLog > 5000) {
-                        Logger::log(LOG_INFO, "Fare", "Dist: " + String(totalDistance, 3) + " Steps: " + String(steps) + " Fare: " + String(distanceFare));
-                        lastLog = millis();
-                     }
-                }
             }
         } else {
             lastLat = currentLat;
             lastLon = currentLon;
+        }
+
+        // Calculate Fare based on Total Distance (Always)
+        if (totalDistance <= 1.0) {
+            distanceFare = initialFareCents;
+        } else {
+            // Calculate distance beyond the first KM
+            double billedDistance = totalDistance - 1.0;
+            
+            // Quantize to 10-meter steps (0.01 km)
+            long steps = (long)(billedDistance / 0.01);
+            
+            // Calculate cost per 10m step
+            int32_t costPerStep = additionalFareCents / 100;
+            
+            distanceFare = initialFareCents + (steps * costPerStep);
+
+            // Debug Log every 10 waiting/distance updates roughly
+             static unsigned long lastLog = 0;
+             if (millis() - lastLog > 5000) {
+                Logger::log(LOG_INFO, "Fare", "Dist: " + String(totalDistance, 3) + " Steps: " + String(steps) + " Fare: " + String(distanceFare));
+                lastLog = millis();
+             }
         }
         
         // Total fare = distance + waiting
         currentFare = distanceFare + waitingFare;
     }
 
-    static void handleDisplayToggle() {
-        if (millis() - displayToggleTimer > 10000) {
-            performTransition();
-            showFareOnMAX = !showFareOnMAX;
-            displayToggleTimer = millis();
-        }
-        updateMAXDisplay();
-    }
-
-    static void performTransition() {
-        for (int i = 8; i >= 0; i--) {
-            DisplayMAX7219::setIntensity(i);
-            delay(30);
-        }
-        DisplayMAX7219::clear();
-        delay(100); 
-        
-        if (!showFareOnMAX) DisplayMAX7219::showFareCents(currentFare);
-        else DisplayMAX7219::showDistance(totalDistance);
-        
-        for (int i = 0; i <= 8; i++) {
-            DisplayMAX7219::setIntensity(i);
-            delay(30);
-        }
-    }
-
     static void updateMAXDisplay() {
-        if (showFareOnMAX) DisplayMAX7219::showFareCents(currentFare);
-        else DisplayMAX7219::showDistance(totalDistance);
+        // MAX7219 Display: Speed/Wait + Distance
+        if (isWaiting) {
+            unsigned long displaySeconds = accumulatedWaitingSeconds;
+            if (currentSessionStart > 0) {
+                displaySeconds += (millis() - currentSessionStart) / 1000;
+            }
+            // Format to MM:SS
+            int mm = displaySeconds / 60;
+            int ss = displaySeconds % 60;
+            DisplayMAX7219::showSplitWaitDist(mm, ss, totalDistance);
+        } else {
+            int speed = 0;
+            if (GPSManager::hasFix()) {
+                speed = (int)GPSManager::gps.speed.kmph();
+            }
+            DisplayMAX7219::showSplitSpeedDist(speed, totalDistance);
+        }
     }
 };
 
@@ -390,8 +344,6 @@ unsigned long TaxiMeter::waitingStartTime = 0;
 unsigned long TaxiMeter::accumulatedWaitingSeconds = 0;
 unsigned long TaxiMeter::currentSessionStart = 0;
 bool TaxiMeter::isWaiting = false;
-unsigned long TaxiMeter::displayToggleTimer = 0;
-bool TaxiMeter::showFareOnMAX = true;
 unsigned long TaxiMeter::lastTimeUpdate = 0;
 bool TaxiMeter::colonState = false;
 
