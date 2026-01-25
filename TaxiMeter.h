@@ -308,6 +308,7 @@ private:
             double dist = GPSManager::gps.distanceBetween(lastLat, lastLon, currentLat, currentLon);
             
             // Filter noise
+            // Filter noise
             if (dist > 5.0 && dist < 100.0) { 
                 totalDistance += (dist / 1000.0);
                 lastLat = currentLat;
@@ -316,7 +317,25 @@ private:
                 if (totalDistance <= 1.0) {
                     distanceFare = initialFareCents;
                 } else {
-                    distanceFare = initialFareCents + (int32_t)((totalDistance - 1.0) * additionalFareCents);
+                    // Calculate distance beyond the first KM
+                    double billedDistance = totalDistance - 1.0;
+                    
+                    // Quantize to 10-meter steps (0.01 km)
+                    // Floor division: we only charge for COMPLETED 10m chunks
+                    long steps = (long)(billedDistance / 0.01);
+                    
+                    // Calculate cost per 10m step
+                    // additionalFareCents is cost per 1000m. Cost per 10m is (rate / 100).
+                    int32_t costPerStep = additionalFareCents / 100;
+                    
+                    distanceFare = initialFareCents + (steps * costPerStep);
+
+                    // Debug Log every 10 waiting/distance updates roughly
+                     static unsigned long lastLog = 0;
+                     if (millis() - lastLog > 5000) {
+                        Logger::log(LOG_INFO, "Fare", "Dist: " + String(totalDistance, 3) + " Steps: " + String(steps) + " Fare: " + String(distanceFare));
+                        lastLog = millis();
+                     }
                 }
             }
         } else {
