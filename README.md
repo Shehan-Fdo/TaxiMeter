@@ -11,10 +11,10 @@ This project is a high-precision, robust Taxi Meter system built on the **ESP32*
 - **ESP32 Dev Module**: Dual-core processor handling logic and web communication.
 - **NEO-6M GPS**: High-precision location and velocity data provider.
 - **DS1307 RTC**: Battery-backed real-time clock synced via GPS.
-- **MAX7219 Segment Display**: 8-Digit display for **Fare** and **Trip Distance**.
+- **MAX7219 Segment Display**: 8-Digit display showing **Speed/Wait Time** and **Trip Distance**.
 - **TM1637 Displays (x2)**:
-  - **Display #1**: Shows **Time** (HH:MM) and **Date** (MMDD).
-  - **Display #2**: Shows **Speed** (km/h).
+  - **Display #1**: Shows **Total Fare** (LKR).
+  - **Display #2**: Shows **Time** (HH:MM) and **Date** (MMDD).
 - **Buttons (x5)**: Tactile input for manual meter control.
 
 ### **Pin Assignments**
@@ -22,9 +22,9 @@ This project is a high-precision, robust Taxi Meter system built on the **ESP32*
 |-----------|------------|----------|
 | **I2C Bus** | 21 (SDA), 22 (SCL) | Connects to DS1307 RTC |
 | **GPS** | 16 (RX), 17 (TX) | Serial connection to NEO-6M |
-| **MAX7219** | 23 (DIN), 5 (CS), 18 (CLK) | SPI bus for 8-digit display |
-| **TM1637 #1** | 25 (CLK), 26 (DIO) | Time/Date Display |
-| **TM1637 #2** | 27 (CLK), 14 (DIO) | Speed Display |
+| **MAX7219** | 23 (DIN), 5 (CS), 18 (CLK) | SPI bus for Speed/Wait/Dist |
+| **TM1637 #1** | 25 (CLK), 26 (DIO) | Fare Display |
+| **TM1637 #2** | 27 (CLK), 14 (DIO) | Time/Date Display |
 | **Buttons** | 32, 33, 34, 35, 39 | Input buttons (Note: 34, 35, 39 are Input ONLY) |
 
 ---
@@ -33,9 +33,9 @@ This project is a high-precision, robust Taxi Meter system built on the **ESP32*
 
 ### **A. Refined Distance Calculation**
 Unlike simple coordinate difference methods, this meter uses **Speed-Based Integration**:
-- **Source**: Directly extracts velocity from GPS VTG/RMC messages.
-- **Threshold**: Ignores speeds below **3.0 km/h** to prevent "GPS creep" (drifting while stopped).
-- **Filtering**: Uses a **5-sample moving average filter** to smooth out jitter.
+- **Source**: Calculates Haversine distance between consecutive GPS coordinates.
+- **Threshold**: Ignores distance increments at speeds below **5.0 km/h** to prevent "GPS creep".
+- **Filtering**: Filters out jumps smaller than **5 meters** or larger than **100 meters** per update.
 
 ### **B. Fare Calculation**
 - **1st KM**: Fixed rate (Default: 100).
@@ -52,10 +52,10 @@ The system acts as a SoftAP Wi-Fi node providing a live dashboard at **192.168.4
 
 ### **D. Waiting Time Mode**
 The meter handles stationary periods during a trip:
-- **Auto-Detect**: Triggers when speed is 0 km/h for more than 3 seconds.
-- **Visual Feedback**: The speed display (TM1637 #2) switches to show `MM:SS` waiting time.
+- **Auto-Detect**: Triggers when speed is < 5 km/h for more than 3 seconds.
+- **Visual Feedback**: The left 4 digits of the **MAX7219 display** switch to show `MM.SS` waiting time.
 - **Pricing**: Default LKR 5.00/min (pro-rated). Charges are added to the total fare in real-time.
-- **Resume**: Automatically returns to speed display and distance-fare when moving > 3 km/h.
+- **Resume**: Automatically returns to speed display and distance-fare when moving >= 5.0 km/h.
 
 ### **D. System Hardening**
 - **Soft RTC Fallback**: If the hardware RTC fails, the system automatically switches to a high-precision software timer.
@@ -77,7 +77,7 @@ The meter handles stationary periods during a trip:
 |--------|----------|-------------|
 | **1** | Start / Stop | Toggles between IDLE and HIRED/PAYMENT. |
 | **2** | Pause | Pauses/Resumes distance calculation during a trip. |
-| **3** | Time / Date | Toggles Display #1 between **Time** (HH:MM) and **Date** (MMDD). |
+| **3** | Time / Date | Toggles Display #2 between **Time** (HH:MM) and **Date** (MMDD). |
 
 ---
 
