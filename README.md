@@ -26,6 +26,9 @@ This project is a high-precision, robust Taxi Meter system built on the **ESP32*
 | **TM1637 #1** | 25 (CLK), 26 (DIO) | Fare Display |
 | **TM1637 #2** | 27 (CLK), 14 (DIO) | Time/Date Display |
 | **Buttons** | 32, 33, 34, 35, 39 | Input buttons (Note: 34, 35, 39 are Input ONLY) |
+| **LED Red** | 4 | Hire status: ON when idle |
+| **LED Green** | 12 | Hire status: ON when hired |
+| **LED Blue** | 13 | GPS status: ON when GPS has fix |
 
 ---
 

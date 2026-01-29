@@ -24,6 +24,11 @@
 #define BUTTON_4_PIN 35 
 #define BUTTON_5_PIN 39 
 
+// --- LED Pins ---
+#define LED_RED_PIN   4   // Hire status: OFF when hired
+#define LED_GREEN_PIN 12  // Hire status: ON when hired
+#define LED_BLUE_PIN  13  // GPS status: ON when GPS has fix
+
 // --- SoftAP Config ---
 #define AP_SSID "TaxiMeter_Setup"
 #define AP_PASS "12345678"

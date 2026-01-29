@@ -34,6 +34,16 @@ public:
         
         waitingStartTime = 0;
 
+        // Initialize LED pins
+        pinMode(LED_RED_PIN, OUTPUT);
+        pinMode(LED_GREEN_PIN, OUTPUT);
+        pinMode(LED_BLUE_PIN, OUTPUT);
+        
+        // Initial LED states: Red ON (no hire), Green OFF, Blue OFF (no GPS)
+        digitalWrite(LED_RED_PIN, HIGH);
+        digitalWrite(LED_GREEN_PIN, LOW);
+        digitalWrite(LED_BLUE_PIN, LOW);
+
         DisplayMAX7219::showSplitSpeedDist(0, 0.0);
         DisplayTM1637::showFare(0);
         DisplayTM1637::showTime(0, 0, true);
@@ -65,6 +75,9 @@ public:
                 break;
         }
 
+        // Update LED status indicators
+        updateLEDs();
+        
         updateTM1637Displays();
     }
 
@@ -190,7 +203,28 @@ private:
     static void stopTrip() {
         Logger::log(LOG_INFO, "Trip", "Stopped. Final Fare: " + String(currentFare));
         currentState = STATE_PAYMENT;
-        delay(5000); 
+        
+        // Blink the displays for 5 seconds (10 cycles of 500ms)
+        int32_t savedFare = currentFare;
+        double savedDistance = totalDistance;
+        
+        for (int i = 0; i < 10; i++) {
+            if (i % 2 == 0) {
+                // Show fare and distance
+                DisplayTM1637::showFare(savedFare / 100);
+                DisplayMAX7219::showSplitSpeedDist(0, savedDistance);
+            } else {
+                // Blank displays
+                DisplayTM1637::display1.clear();
+                DisplayMAX7219::clear();
+            }
+            delay(500);
+        }
+        
+        // Final display of fare before reset
+        DisplayTM1637::showFare(savedFare / 100);
+        DisplayMAX7219::showSplitSpeedDist(0, savedDistance);
+        
         currentState = STATE_IDLE;
         currentFare = 0;
         totalDistance = 0.0;
@@ -329,6 +363,26 @@ private:
                 speed = (int)GPSManager::gps.speed.kmph();
             }
             DisplayMAX7219::showSplitSpeedDist(speed, totalDistance);
+        }
+    }
+    
+    static void updateLEDs() {
+        // Red/Green LEDs: Hire status
+        // Green ON + Red OFF = Hired (active trip)
+        // Red ON + Green OFF = Not hired (idle)
+        if (currentState == STATE_HIRED || currentState == STATE_PAUSED) {
+            digitalWrite(LED_GREEN_PIN, HIGH);
+            digitalWrite(LED_RED_PIN, LOW);
+        } else {
+            digitalWrite(LED_GREEN_PIN, LOW);
+            digitalWrite(LED_RED_PIN, HIGH);
+        }
+        
+        // Blue LED: GPS signal status
+        if (GPSManager::hasFix()) {
+            digitalWrite(LED_BLUE_PIN, HIGH);
+        } else {
+            digitalWrite(LED_BLUE_PIN, LOW);
         }
     }
 };
