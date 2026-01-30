@@ -26,18 +26,25 @@ public:
         pinMode(MAX7219_CS_PIN, OUTPUT);
         digitalWrite(MAX7219_CS_PIN, HIGH);
 
-        SPI.begin(); 
-        SPI.setBitOrder(MSBFIRST);
-        SPI.setDataMode(SPI_MODE0);
-        SPI.setClockDivider(SPI_CLOCK_DIV16);
+        // ESP32: Explicitly set SPI pins (CLK, MISO, MOSI, SS)
+        // MISO not used for MAX7219, set to -1
+        SPI.begin(MAX7219_CLK_PIN, -1, MAX7219_DIN_PIN, MAX7219_CS_PIN);
+        
+        // Small delay to let SPI stabilize
+        delay(50);
 
         writeRegister(MAX7219_REG_DISPLAYTEST, 0);
         writeRegister(MAX7219_REG_SCANLIMIT, 7);
         writeRegister(MAX7219_REG_DECODEMODE, 0xFF); // Code B for all
-        writeRegister(MAX7219_REG_INTENSITY, 1); // Reduced intensity (was 8)
-        writeRegister(MAX7219_REG_SHUTDOWN, 1);
+        writeRegister(MAX7219_REG_INTENSITY, 8); // Mid brightness (0-15)
+        writeRegister(MAX7219_REG_SHUTDOWN, 1);  // Normal operation (not shutdown)
         
         clear();
+        
+        // Test pattern - flash all segments briefly
+        writeRegister(MAX7219_REG_DISPLAYTEST, 1);
+        delay(200);
+        writeRegister(MAX7219_REG_DISPLAYTEST, 0);
     }
 
     static void setIntensity(byte intensity) {

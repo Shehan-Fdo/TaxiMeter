@@ -57,7 +57,14 @@ public:
         
         switch (currentState) {
             case STATE_IDLE:
-                DisplayMAX7219::showSplitSpeedDist(0, 0.0);
+                {
+                    // Show current GPS speed even when idle
+                    int idleSpeed = 0;
+                    if (GPSManager::hasFix()) {
+                        idleSpeed = (int)GPSManager::gps.speed.kmph();
+                    }
+                    DisplayMAX7219::showSplitSpeedDist(idleSpeed, 0.0);
+                }
                 break;
                 
             case STATE_HIRED:
