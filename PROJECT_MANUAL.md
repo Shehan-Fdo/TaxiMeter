@@ -8,24 +8,28 @@ This project is a high-precision, robust Taxi Meter system built on the **ESP32*
 ## 2. Hardware Architecture
 
 ### **Core Components**
-- **ESP32 Dev Module**: Dual-core processor handling logic and web communication.
+- **ESP32-S3 Dev Module**: (N16R8) Dual-core processor handling logic and web communication.
 - **NEO-6M GPS**: High-precision location and velocity data provider.
 - **DS1307 RTC**: Battery-backed real-time clock synced via GPS.
-- **MAX7219 Segment Display**: 8-Digit display showing **Speed/Wait Time** and **Trip Distance**.
-- **TM1637 Displays (x2)**:
-  - **Display #1**: Shows **Total Fare** (LKR).
-  - **Display #2**: Shows **Time** (HH:MM) and **Date** (MMDD).
+- **MAX7219 Segment Displays (x2)**:
+  - **Display #1 (Fare)**: 8-Digit, shows Total Fare (Integer).
+  - **Display #2 (Info)**: 8-Digit, shows Speed/Wait Time and Trip Distance.
+- **TM1637 Display (x1)**:
+  - **Display #3**: Shows **Time** (HH:MM) and **Date** (MMDD).
 - **Buttons (x5)**: Tactile input for manual meter control.
 
-### **Pin Assignments**
+### **Pin Assignments (ESP32-S3)**
 | Component | Pin (GPIO) | Function |
 |-----------|------------|----------|
-| **I2C Bus** | 21 (SDA), 22 (SCL) | Connects to DS1307 RTC |
-| **GPS** | 16 (RX), 17 (TX) | Serial connection to NEO-6M |
-| **MAX7219** | 23 (DIN), 5 (CS), 18 (CLK) | SPI bus for Speed/Wait/Dist |
-| **TM1637 #1** | 25 (CLK), 26 (DIO) | Fare Display |
-| **TM1637 #2** | 27 (CLK), 14 (DIO) | Time/Date Display |
-| **Buttons** | 32, 33, 34, 35, 39 | Input buttons (Note: 34, 35, 39 are Input ONLY) |
+| **I2C Bus** | 8 (SDA), 9 (SCL) | Connects to DS1307 RTC |
+| **GPS** | 18 (RX), 17 (TX) | Serial connection to NEO-6M |
+| **MAX7219 (Fare)** | 11 (DIN), 12 (CLK), 10 (CS) | **Separate Bus** for Fare |
+| **MAX7219 (Info)** | 48 (DIN), 47 (CLK), 13 (CS) | **Separate Bus** for Speed/Dist |
+| **TM1637** | 14 (CLK), 21 (DIO) | Time/Date Display |
+| **Buttons** | 4, 5, 6, 7, 15 | Input buttons |
+| **LED Red** | 40 | Hire status: ON when idle |
+| **LED Green** | 41 | Hire status: ON when hired |
+| **LED Blue** | 42 | GPS status: ON when GPS has fix |
 
 ---
 

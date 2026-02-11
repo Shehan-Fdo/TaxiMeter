@@ -45,7 +45,6 @@ public:
         digitalWrite(LED_BLUE_PIN, LOW);
 
         DisplayMAX7219::showSplitSpeedDist(0, 0.0);
-        DisplayTM1637::showFare(0);
         DisplayTM1637::showTime(0, 0, true);
         
         Logger::log(LOG_INFO, "TaxiMeter", "System Ready");
@@ -57,35 +56,60 @@ public:
         
         switch (currentState) {
             case STATE_IDLE:
-                {
-                    // Show current GPS speed even when idle
-                    int idleSpeed = 0;
-                    if (GPSManager::hasFix()) {
-                        idleSpeed = (int)GPSManager::gps.speed.kmph();
-                    }
-                    DisplayMAX7219::showSplitSpeedDist(idleSpeed, 0.0);
-                }
+                // Idle logic (no heavy updates needed here usually)
                 break;
                 
             case STATE_HIRED:
                 calculateFare();
-                updateMAXDisplay(); 
                 break;
                 
             case STATE_PAUSED:
-                updateMAXDisplay(); 
+                // Auto-resume if moving
+                if (GPSManager::hasFix() && GPSManager::gps.speed.kmph() >= 5.0) {
+                     currentState = STATE_HIRED;
+                     Logger::log(LOG_INFO, "Trip", "Auto-Resumed (Movement Detected)");
+                }
                 break;
                 
             case STATE_PAYMENT:
-                DisplayTM1637::showFare(currentFare / 100);
-                DisplayMAX7219::showSplitSpeedDist(0, totalDistance);
+                // Payment state logic
                 break;
         }
 
-        // Update LED status indicators
+        // Update LED status indicators (can remain fast/instant)
         updateLEDs();
         
-        updateTM1637Displays();
+        // Throttled Display Updates (500ms) to prevent bus freeze and visual flicker
+        static unsigned long lastDisplayUpdate = 0;
+        if (millis() - lastDisplayUpdate > 500) {
+            // Update MAX7219 #1 (Fare)
+            DisplayMAX7219::showFare(currentFare / 100);
+
+            // Update TM1637 (Time/Date)
+            updateTM1637Displays();
+            
+            // Update MAX7219 (Speed/Dist/Wait)
+            switch (currentState) {
+                case STATE_IDLE:
+                    {
+                        int idleSpeed = 0;
+                        if (GPSManager::hasFix()) {
+                            idleSpeed = (int)GPSManager::gps.speed.kmph();
+                        }
+                        DisplayMAX7219::showSplitSpeedDist(idleSpeed, 0.0);
+                    }
+                    break;
+                case STATE_HIRED:
+                case STATE_PAUSED:
+                     updateMAXDisplay();
+                     break;
+                case STATE_PAYMENT:
+                     DisplayMAX7219::showSplitSpeedDist(0, totalDistance);
+                     break;
+            }
+            
+            lastDisplayUpdate = millis();
+        }
     }
 
 private:
@@ -162,9 +186,6 @@ private:
     }
 
     static void updateTM1637Displays() {
-        // Display 1: Fare (Price)
-        DisplayTM1637::showFare(currentFare / 100);
-
         // Display 2: Time / Date
         // Safe RTC read (stores UTC from GPS sync)
         DateTime utcNow = RTCManager::now();
@@ -195,7 +216,6 @@ private:
         currentSessionStart = 0;
         isWaiting = false;
         waitingStartTime = 0;
-        waitingStartTime = 0;
         
         if (GPSManager::hasFix()) {
             lastLat = GPSManager::gps.location.lat();
@@ -218,18 +238,21 @@ private:
         for (int i = 0; i < 10; i++) {
             if (i % 2 == 0) {
                 // Show fare and distance
-                DisplayTM1637::showFare(savedFare / 100);
+                DisplayMAX7219::showFare(savedFare / 100);
                 DisplayMAX7219::showSplitSpeedDist(0, savedDistance);
             } else {
-                // Blank displays
-                DisplayTM1637::display1.clear();
-                DisplayMAX7219::clear();
+                // Blank displays (MAX7219 only)
+                DisplayMAX7219::clear(); // MAX7219 fare and info display
             }
+            
+            // Keep TM1637 running (solid time)
+            updateTM1637Displays();
+            
             delay(500);
         }
         
         // Final display of fare before reset
-        DisplayTM1637::showFare(savedFare / 100);
+        DisplayMAX7219::showFare(savedFare / 100);
         DisplayMAX7219::showSplitSpeedDist(0, savedDistance);
         
         currentState = STATE_IDLE;
@@ -240,7 +263,8 @@ private:
         currentSessionStart = 0;
         isWaiting = false;
         waitingStartTime = 0;
-        DisplayMAX7219::showNumber(0);
+        DisplayMAX7219::showFare(0); // Clear fare display
+        DisplayMAX7219::showSplitSpeedDist(0, 0.0); // Clear speed/dist display
     }
 
     static void calculateFare() {
@@ -355,15 +379,18 @@ private:
 
     static void updateMAXDisplay() {
         // MAX7219 Display: Speed/Wait + Distance
-        if (isWaiting) {
+        if (currentState == STATE_PAUSED) {
+            DisplayMAX7219::showPaused(totalDistance);
+        }
+        else if (isWaiting) {
             unsigned long displaySeconds = accumulatedWaitingSeconds;
             if (currentSessionStart > 0) {
                 displaySeconds += (millis() - currentSessionStart) / 1000;
             }
-            // Format to MM:SS
-            int mm = displaySeconds / 60;
-            int ss = displaySeconds % 60;
-            DisplayMAX7219::showSplitWaitDist(mm, ss, totalDistance);
+            // Format to HH:MM (User Requested)
+            int hh = displaySeconds / 3600;
+            int mm = (displaySeconds % 3600) / 60;
+            DisplayMAX7219::showSplitWaitDist(hh, mm, totalDistance);
         } else {
             int speed = 0;
             if (GPSManager::hasFix()) {

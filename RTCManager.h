@@ -15,17 +15,23 @@ public:
     static unsigned long lastValidMillis;
 
     static void setup() {
+        // Explicitly start I2C on configured pins for ESP32-S3
+        // ESP32-S3 Default I2C is often SDA=8, SCL=9, but let's be sure
         Wire.begin(RTC_SDA_PIN, RTC_SCL_PIN);
+        Wire.setClock(100000); // DS1307 typically needs 100kHz standard speed
+
         
-        // I2C Scan for diagnosis
-        Serial.println("Scanning I2C bus...");
+        // Detailed I2C Scan
+        Serial.println("[RTC] Scanning I2C bus on SDA:" + String(RTC_SDA_PIN) + " SCL:" + String(RTC_SCL_PIN) + "...");
         int nDevices = 0;
         for(byte address = 1; address < 127; address++ ) {
             Wire.beginTransmission(address);
             if (Wire.endTransmission() == 0) {
-                Serial.print("I2C device found at address 0x");
+                Serial.print("[RTC] Found I2C device at 0x");
                 if (address < 16) Serial.print("0");
-                Serial.println(address, HEX);
+                Serial.print(address, HEX);
+                if (address == 0x68) Serial.println(" (DS1307/DS3231?)");
+                else Serial.println(" (Unknown)");
                 nDevices++;
             }
         }

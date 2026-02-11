@@ -163,38 +163,52 @@ private:
 
     static void handleData() {
         DateTime localNow = RTCManager::now() + TimeSpan((int32_t)timezoneOffsetMinutes * 60);
-        char timeStr[20], dateStr[20];
-        sprintf(timeStr, "%02d:%02d:%02d", localNow.hour(), localNow.minute(), localNow.second());
-        sprintf(dateStr, "%04d-%02d-%02d", localNow.year(), localNow.month(), localNow.day());
+        
+        // Pre-allocate a buffer large enough for the JSON (approx 150-200 bytes)
+        char jsonBuffer[256]; 
+        
+        char timeStr[10];
+        snprintf(timeStr, sizeof(timeStr), "%02d:%02d:%02d", localNow.hour(), localNow.minute(), localNow.second());
+        
+        char dateStr[12];
+        snprintf(dateStr, sizeof(dateStr), "%04d-%02d-%02d", localNow.year(), localNow.month(), localNow.day());
 
-        String json = "{";
-        json += "\"time\":\"" + String(timeStr) + "\",";
-        json += "\"date\":\"" + String(dateStr) + "\",";
-        json += "\"sats\":" + String(GPSManager::gps.satellites.value()) + ",";
-        
         if (GPSManager::hasFix()) {
-            json += "\"lat\":" + String(GPSManager::gps.location.lat(), 6) + ",";
-            json += "\"lon\":" + String(GPSManager::gps.location.lng(), 6) + ",";
-            json += "\"speed\":" + String(GPSManager::gps.speed.kmph(), 1);
+             // Use %.6f for lat/lon, %.1f for speed
+             snprintf(jsonBuffer, sizeof(jsonBuffer), 
+                "{\"time\":\"%s\",\"date\":\"%s\",\"sats\":%d,\"lat\":%.6f,\"lon\":%.6f,\"speed\":%.1f}",
+                timeStr, dateStr, (int)GPSManager::gps.satellites.value(),
+                GPSManager::gps.location.lat(), GPSManager::gps.location.lng(), GPSManager::gps.speed.kmph()
+             );
         } else {
-            json += "\"lat\":\"No Fix\",\"lon\":\"No Fix\",\"speed\":0";
+             snprintf(jsonBuffer, sizeof(jsonBuffer), 
+                "{\"time\":\"%s\",\"date\":\"%s\",\"sats\":%d,\"lat\":\"No Fix\",\"lon\":\"No Fix\",\"speed\":0}",
+                timeStr, dateStr, (int)GPSManager::gps.satellites.value()
+             );
         }
-        json += "}";
         
-        server.send(200, "application/json", json);
+        server.send(200, "application/json", jsonBuffer);
     }
     
     static void handleConfig() {
-        // Return current configuration values
-        String json = "{";
-        json += "\"init\":" + ConfigManager::formatFare(initialFareCents) + ",";
-        json += "\"add\":" + ConfigManager::formatFare(additionalFareCents) + ",";
-        json += "\"wait\":" + ConfigManager::formatFare(waitingRateCents) + ",";
-        json += "\"tz\":" + String(timezoneOffsetMinutes) + ",";
-        json += "\"timeformat\":" + String(is24HourFormat ? 1 : 0);
-        json += "}";
+        // Return current configuration values using buffer to avoid fragmentation
+        char jsonBuffer[256];
         
-        server.send(200, "application/json", json);
+        // Format fares manually or helpers (ConfigManager returns String, we can assume valid floats)
+        // Ideally ConfigManager::formatFare shouldn't return String either, but for now we convert inline
+        // to avoid heavy + + + operations. Note: %.2f works if we passed floats, 
+        // but here we have cents. 
+        
+        double initF = initialFareCents / 100.0;
+        double addF = additionalFareCents / 100.0;
+        double waitF = waitingRateCents / 100.0;
+        
+        snprintf(jsonBuffer, sizeof(jsonBuffer), 
+            "{\"init\":%.2f,\"add\":%.2f,\"wait\":%.2f,\"tz\":%d,\"timeformat\":%d}",
+            initF, addF, waitF, timezoneOffsetMinutes, is24HourFormat ? 1 : 0
+        );
+        
+        server.send(200, "application/json", jsonBuffer);
     }
 
     static void handleUpdate() {
