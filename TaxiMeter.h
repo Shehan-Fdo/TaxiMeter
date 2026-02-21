@@ -121,6 +121,11 @@ private:
     static double lastLat;
     static double lastLon;
     
+    // Distance sampling (200ms interval / 5 Hz to match Neo-8M update rate)
+    static unsigned long lastDistanceUpdate;  // Timestamp of last 200ms sample
+    static double lastQualityLat;             // Last accepted high-quality position
+    static double lastQualityLon;
+    
     // Waiting time tracking
     static unsigned long waitingStartTime;  // When current waiting session started
     static unsigned long accumulatedWaitingSeconds; // Total waiting time for the trip
@@ -216,13 +221,25 @@ private:
         currentSessionStart = 0;
         isWaiting = false;
         waitingStartTime = 0;
+        lastDistanceUpdate = millis();
         
-        if (GPSManager::hasFix()) {
+        if (GPSManager::isHighQualityFix()) {
             lastLat = GPSManager::gps.location.lat();
             lastLon = GPSManager::gps.location.lng();
+            lastQualityLat = lastLat;
+            lastQualityLon = lastLon;
+            Logger::log(LOG_INFO, "Trip", "Started with high-quality GPS fix");
+        } else if (GPSManager::hasFix()) {
+            lastLat = GPSManager::gps.location.lat();
+            lastLon = GPSManager::gps.location.lng();
+            lastQualityLat = lastLat;
+            lastQualityLon = lastLon;
+            Logger::log(LOG_WARN, "Trip", "Started with low-quality GPS fix");
         } else {
             lastLat = 0.0;
             lastLon = 0.0;
+            lastQualityLat = 0.0;
+            lastQualityLon = 0.0;
             Logger::log(LOG_WARN, "Trip", "Started without GPS Fix!");
         }
     }
@@ -336,16 +353,50 @@ private:
             return;
         }
         
-        if (lastLat != 0.0 && lastLon != 0.0 && currentSpeed >= 5) {
-            double dist = GPSManager::gps.distanceBetween(lastLat, lastLon, currentLat, currentLon);
+        // --- 200ms Time-Based Distance Sampling (5 Hz, matches Neo-8M update rate) ---
+        if (millis() - lastDistanceUpdate >= 200) {
+            lastDistanceUpdate = millis();
             
-            // Filter noise
-            if (dist > 5.0 && dist < 100.0) { 
-                totalDistance += (dist / 1000.0);
-                lastLat = currentLat;
-                lastLon = currentLon;
+            // Quality gate: only accept high-quality GPS readings
+            if (GPSManager::isHighQualityFix()) {
+                if (lastQualityLat != 0.0 && lastQualityLon != 0.0 && currentSpeed >= 2) {
+                    double dist = GPSManager::gps.distanceBetween(
+                        lastQualityLat, lastQualityLon, currentLat, currentLon);
+                    
+                    // Filter: accept 0.5m–50m per 200ms sample
+                    // At 5Hz: 50m/0.2s = 250 km/h max (well above any taxi speed)
+                    // At 5Hz: 0.5m/0.2s = 9 km/h min movement captured
+                    if (dist >= 0.5 && dist < 50.0) {
+                        totalDistance += (dist / 1000.0);
+                    }
+                    
+                    // Always update reference position when moving with quality fix
+                    lastQualityLat = currentLat;
+                    lastQualityLon = currentLon;
+                } else if (currentSpeed >= 2) {
+                    // Initialize reference position if not yet set
+                    if (lastQualityLat == 0.0 && lastQualityLon == 0.0) {
+                        lastQualityLat = currentLat;
+                        lastQualityLon = currentLon;
+                    }
+                }
+            } else {
+                // Quality gate failed: reset reference position so we don't bridge
+                // a large gap when quality recovers (prevents jump-accumulation)
+                lastQualityLat = 0.0;
+                lastQualityLon = 0.0;
+
+                // Debug: log skipped samples (throttled to avoid spam)
+                static unsigned long lastSkipLog = 0;
+                if (millis() - lastSkipLog > 5000) {
+                    Logger::log(LOG_WARN, "GPS", "Skipped sample: Sats=" 
+                        + String(GPSManager::getSatelliteCount()) 
+                        + " HDOP=" + String(GPSManager::getHDOP(), 1));
+                    lastSkipLog = millis();
+                }
             }
-        } else {
+            
+            // Keep lastLat/lastLon updated for speed reference (used by waiting logic)
             lastLat = currentLat;
             lastLon = currentLon;
         }
@@ -365,10 +416,13 @@ private:
             
             distanceFare = initialFareCents + (steps * costPerStep);
 
-            // Debug Log every 10 waiting/distance updates roughly
+            // Debug log every 5 seconds
              static unsigned long lastLog = 0;
              if (millis() - lastLog > 5000) {
-                Logger::log(LOG_INFO, "Fare", "Dist: " + String(totalDistance, 3) + " Steps: " + String(steps) + " Fare: " + String(distanceFare));
+                Logger::log(LOG_INFO, "Fare", "Dist: " + String(totalDistance, 3) 
+                    + " Steps: " + String(steps) + " Fare: " + String(distanceFare)
+                    + " Sats: " + String(GPSManager::getSatelliteCount())
+                    + " HDOP: " + String(GPSManager::getHDOP(), 1));
                 lastLog = millis();
              }
         }
@@ -428,6 +482,9 @@ int32_t TaxiMeter::currentFare = 0;
 double TaxiMeter::totalDistance = 0.0;
 double TaxiMeter::lastLat = 0.0;
 double TaxiMeter::lastLon = 0.0;
+unsigned long TaxiMeter::lastDistanceUpdate = 0;
+double TaxiMeter::lastQualityLat = 0.0;
+double TaxiMeter::lastQualityLon = 0.0;
 unsigned long TaxiMeter::waitingStartTime = 0;
 unsigned long TaxiMeter::accumulatedWaitingSeconds = 0;
 unsigned long TaxiMeter::currentSessionStart = 0;

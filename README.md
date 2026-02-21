@@ -1,7 +1,7 @@
 # ESP32 Taxi Meter - Project Manual
 
 ## 1. Project Overview
-This project is a high-precision, robust Taxi Meter system built on the **ESP32** microcontroller. It integrates GPS for real-time tracking, an RTC for accurate timekeeping, and multiple displays. It features a hardened software architecture with noise filtering, error recovery, and a real-time responsive web dashboard.
+This project is a high-precision, robust Taxi Meter system built on the **ESP32-S3** microcontroller. It integrates GPS for real-time tracking, an RTC for accurate timekeeping, and multiple displays. It features a hardened software architecture with noise filtering, error recovery, and a real-time responsive web dashboard.
 
 ---
 
@@ -9,7 +9,7 @@ This project is a high-precision, robust Taxi Meter system built on the **ESP32*
 
 ### **Core Components**
 - **ESP32-S3 Dev Module**: (N16R8) Dual-core processor handling logic and web communication.
-- **NEO-6M GPS**: High-precision location and velocity data provider.
+- **NEO-8M GPS**: High-precision location and velocity data provider. Configured for **5 Hz** (200ms) update rate via UBX commands on startup.
 - **DS1307 RTC**: Battery-backed real-time clock synced via GPS.
 - **MAX7219 Segment Displays (x2)**:
   - **Display #1 (Fare)**: 8-Digit, shows Total Fare (Integer).
@@ -27,8 +27,8 @@ This project is a high-precision, robust Taxi Meter system built on the **ESP32*
 | **MAX7219 (Info)** | 48 (DIN), 47 (CLK), 13 (CS) | **Separate Bus** for Speed/Dist |
 | **TM1637** | 14 (CLK), 21 (DIO) | Time/Date Display |
 | **Buttons** | 4, 5, 6, 7, 15 | Input buttons |
-| **LED Red** | 40 | Hire status: ON when idle |
-| **LED Green** | 41 | Hire status: ON when hired |
+| **LED Red** | 41 | Hire status: ON when idle |
+| **LED Green** | 40 | Hire status: ON when hired |
 | **LED Blue** | 42 | GPS status: ON when GPS has fix |
 
 ---
@@ -36,10 +36,13 @@ This project is a high-precision, robust Taxi Meter system built on the **ESP32*
 ## 3. Advanced Features & Logic
 
 ### **A. Refined Distance Calculation**
-Unlike simple coordinate difference methods, this meter uses **Speed-Based Integration**:
-- **Source**: Calculates Haversine distance between consecutive GPS coordinates.
-- **Threshold**: Ignores distance increments at speeds below **5.0 km/h** to prevent "GPS creep".
-- **Filtering**: Filters out jumps smaller than **5 meters** or larger than **100 meters** per update.
+This meter uses **5 Hz (200ms) time-based sampling** with GPS quality filtering for accurate distance:
+- **GPS Update Rate**: The NEO-8M is configured at startup via UBX commands to output at **5 Hz** (38400 baud). This gives 5 position updates per second.
+- **Sampling**: Haversine distance calculated between consecutive GPS coordinates every **200ms**.
+- **Quality Gate**: Only accepts GPS readings with **≥5 satellites** and **HDOP < 2.5** — unreliable points are discarded. Reference position is reset on quality failure to prevent gap-bridging errors.
+- **Speed Threshold**: Ignores distance increments at speeds below **2 km/h** to prevent stationary GPS drift.
+- **Noise Filtering**: Accepts movements between **0.5m and 50m** per 200ms sample; values outside this range are filtered as noise or glitches.
+- **Debug Logging**: Skipped samples and fare updates log satellite count and HDOP to Serial Monitor for on-road tuning.
 
 ### **B. Fare Calculation**
 - **1st KM**: Fixed rate (Default: 100).
@@ -86,12 +89,12 @@ The meter handles stationary periods during a trip:
 ---
 
 ## 5. Setup & Running
-1. **Libraries**: Install `RTClib`, `TinyGPS++`, and `TM1637Display`.
+1. **Libraries**: Install `RTClib`, `TinyGPS++`, and `TM1637Display`. `Preferences`, `WiFi`, `WebServer`, `Wire`, and `SPI` are built-in to the ESP32 Arduino core.
 2. **Wi-Fi**: Connect to `TaxiMeter_Setup` (Password: `12345678`).
 3. **Monitor**: Open Serial Monitor at **115200 baud** for live debug info.
 
 ## 6. How to Run
-1. **Libraries**: Install `RTClib`, `TinyGPS++`, and `TM1637Display` in Arduino IDE. `Preferences` is built-in.
+1. **Libraries**: Install `RTClib`, `TinyGPS++`, and `TM1637Display` in Arduino IDE. `Preferences`, `WiFi`, `WebServer`, `Wire`, and `SPI` are built-in to the ESP32 Arduino core.
 2. **Hardware**: Wiring according to the table above.
 3. **Upload**: Select ESP32 Dev Module and upload `MyProject.ino`.
 
